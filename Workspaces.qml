@@ -274,6 +274,103 @@ BarWidget {
     return root.vertical ? item.y + item.height / 2 : item.x + item.width / 2
   }
 
+  // ---- attention
+  //
+  // A workspace glows when something on it wants you: a window that asked
+  // for attention (Hyprland's urgent hint), or a herdr agent that is blocked
+  // on an answer or finished a turn you have not seen. Blocked and urgent
+  // glow in the urgent color; done glows in the dot's own color.
+
+  property var urgentAddresses: ({})
+  property var herdr: ({ blocked: 0, done: 0, pids: [] })
+  property int attentionRevision: 0
+
+  function setUrgent(address, urgent) {
+    var key = String(address || "").toLowerCase().replace(/^0x/, "")
+    if (key === "" || (!!root.urgentAddresses[key]) === urgent) return
+    var next = ({})
+    for (var k in root.urgentAddresses) if (k !== key) next[k] = true
+    if (urgent) next[key] = true
+    root.urgentAddresses = next
+  }
+
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      var name = event ? String(event.name) : ""
+      if (name === "urgent") root.setUrgent(event.data, true)
+      else if (name === "activewindowv2" || name === "closewindow") root.setUrgent(event.data, false)
+      else if (name === "movewindowv2" || name === "openwindow") attentionBump.restart()
+    }
+  }
+
+  Timer {
+    id: attentionBump
+    interval: 150
+    onTriggered: {
+      Hyprland.refreshToplevels()
+      root.attentionRevision++
+    }
+  }
+
+  // { [workspaceId]: "alert" | "done" }
+  readonly property var attention: {
+    root.attentionRevision
+    var out = ({})
+    var herdrPids = root.herdr.pids || []
+    var herdrState = root.herdr.blocked > 0 ? "alert" : (root.herdr.done > 0 ? "done" : "")
+    var toplevels = Hyprland.toplevels.values
+    for (var i = 0; i < toplevels.length; i++) {
+      var tl = toplevels[i]
+      var ws = tl.workspace
+      if (!ws || ws.id <= 0) continue
+      var key = String(tl.address || "").toLowerCase().replace(/^0x/, "")
+      if (root.urgentAddresses[key]) { out[ws.id] = "alert"; continue }
+      var ipc = tl.lastIpcObject
+      if (herdrState !== "" && ipc && ipc.pid && herdrPids.indexOf(ipc.pid) !== -1 && out[ws.id] !== "alert")
+        out[ws.id] = herdrState
+    }
+    return out
+  }
+
+  readonly property bool glowing: Object.keys(root.attention).length > 0
+  onAttentionChanged: canvas.requestPaint()
+
+  property real pulse: 0
+  SequentialAnimation on pulse {
+    running: root.glowing && !Style.reduceMotion
+    loops: Animation.Infinite
+    NumberAnimation { from: 0; to: 1; duration: 1100; easing.type: Easing.InOutSine }
+    NumberAnimation { from: 1; to: 0; duration: 1100; easing.type: Easing.InOutSine }
+  }
+  onPulseChanged: canvas.requestPaint()
+
+  Process {
+    id: herdrWatch
+    command: ["python3", decodeURIComponent(String(Qt.resolvedUrl("herdr-attention.py")).replace(/^file:\/\//, ""))]
+    running: true
+    stdout: SplitParser {
+      onRead: function(line) {
+        try {
+          var data = JSON.parse(line)
+          root.herdr = {
+            blocked: Number(data.blocked) || 0,
+            done: Number(data.done) || 0,
+            pids: Array.isArray(data.pids) ? data.pids.map(Number) : []
+          }
+          attentionBump.restart()
+        } catch (e) {}
+      }
+    }
+    onExited: herdrRestart.restart()
+  }
+
+  Timer {
+    id: herdrRestart
+    interval: 5000
+    onTriggered: herdrWatch.running = true
+  }
+
   // ---- liquid state, along the row's axis
   property real fromPos: -1
   property real toPos: -1
@@ -403,7 +500,7 @@ BarWidget {
   Canvas {
     id: canvas
     // Room past the widget's edges for the splash.
-    readonly property real spill: Style.space(6)
+    readonly property real spill: Style.space(10)
     x: -spill
     y: -spill
     width: row.width + spill * 2
@@ -428,12 +525,30 @@ BarWidget {
         }
       }
 
+      // Glow behind workspaces that want attention, breathing with pulse.
+      for (var g = 0; g < root.ids.length; g++) {
+        var kind = root.attention[root.ids[g]]
+        if (!kind) continue
+        var gc = root.centerOf(g)
+        if (gc < 0) continue
+        var col = kind === "alert" ? Color.urgent : root.tint(g)
+        var reach = (g === root.shownIndex ? root.pillLength / 2 : root.dotSize / 2) + root.thickness * (0.7 + 0.35 * root.pulse)
+        var grad = ctx.createRadialGradient(spill + gc, cross, 0, spill + gc, cross, reach)
+        grad.addColorStop(0, Qt.rgba(col.r, col.g, col.b, 0.85))
+        grad.addColorStop(0.45, Qt.rgba(col.r, col.g, col.b, 0.35 + 0.25 * root.pulse))
+        grad.addColorStop(1, Qt.rgba(col.r, col.g, col.b, 0))
+        ctx.fillStyle = grad
+        ctx.beginPath()
+        ctx.ellipse(spill + gc - reach, cross - reach, reach * 2, reach * 2)
+        ctx.fill()
+      }
+
       // Dots
       for (var i = 0; i < root.ids.length; i++) {
         var c = root.centerOf(i)
         if (c < 0) continue
         var item = slots.itemAt(i)
-        ctx.globalAlpha = item && (item.occupied || i === root.shownIndex) ? 1 : 0.4
+        ctx.globalAlpha = item && (item.occupied || i === root.shownIndex || root.attention[root.ids[i]]) ? 1 : 0.4
         ctx.fillStyle = root.tint(i)
         ctx.beginPath()
         ctx.ellipse(spill + c - root.dotSize / 2, cross - root.dotSize / 2, root.dotSize, root.dotSize)
