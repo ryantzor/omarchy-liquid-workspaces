@@ -239,48 +239,298 @@ BarWidget {
     function refresh(): void { root.broadcast("refresh") }
   }
 
+  // ------------------------------------------------------------ liquid view
+  //
+  // Each workspace is a dot. The shown one is a pill of liquid: switching
+  // shoots a droplet at the new workspace on a thin neck, the rest of the
+  // pill drains along the neck into it, and it lands with a wobble and a
+  // little splash.
+
+  readonly property color fg: root.bar && root.bar.barForeground !== undefined ? root.bar.barForeground : Color.foreground
+  readonly property real slotSize: Style.space(22)
+  readonly property real thickness: Math.max(8, Math.round(root.barSize * 0.36))
+  readonly property real pillLength: Math.round(root.slotSize * 0.78)
+  readonly property real dotSize: Math.max(4, Math.round(root.thickness * 0.55))
   readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(1.5)
 
-  implicitWidth: grid.implicitWidth + trailingGap
-  implicitHeight: grid.implicitHeight
+  readonly property var ids: root.workspaceIds()
+  readonly property int shownIndex: {
+    var active = root.monitor && root.monitor.activeWorkspace ? root.monitor.activeWorkspace.id : -1
+    return root.ids.indexOf(active)
+  }
 
-  GridLayout {
-    id: grid
-    anchors.fill: parent
-    anchors.rightMargin: root.trailingGap
-    columns: root.vertical ? 1 : root.workspaceIds().length
-    columnSpacing: root.vertical ? 0 : Style.space(1)
-    rowSpacing: root.vertical ? Style.space(2) : 0
+  // Dots run from the bar's text color at the first workspace to the accent
+  // at the last, and the liquid takes on the color of where it lands.
+  function tint(index) {
+    var n = root.ids.length
+    var k = n > 1 ? index / (n - 1) : 0
+    var a = root.fg, b = Color.accent
+    return Qt.rgba(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k, 1)
+  }
+
+  function centerOf(index) {
+    var item = slots.itemAt(index)
+    if (!item) return -1
+    return root.vertical ? item.y + item.height / 2 : item.x + item.width / 2
+  }
+
+  // ---- liquid state, along the row's axis
+  property real fromPos: -1
+  property real toPos: -1
+  property color fromColor: root.fg
+  property color toColor: root.fg
+  property real t: 1
+  property bool splashed: true
+  property var drops: []
+
+  NumberAnimation {
+    id: flow
+    target: root
+    property: "t"
+    from: 0
+    to: 1
+    duration: Style.duration(720)
+  }
+
+  function clamp01(v) { return Math.max(0, Math.min(1, v)) }
+  function smooth(a, b, v) { var x = clamp01((v - a) / (b - a)); return x * x * (3 - 2 * x) }
+  function easeOut(v) { return 1 - Math.pow(1 - v, 3) }
+  function easeInOut(v) { return v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2 }
+
+  // Head (where the liquid is going) and tail (what is left behind).
+  function shape(tt) {
+    var d = root.toPos - root.fromPos
+    var hp = root.easeOut(root.clamp01(tt / 0.38))
+    var tp = root.easeInOut(root.clamp01((tt - 0.25) / 0.45))
+    var H = root.thickness, L = root.pillLength
+    var grow = root.smooth(0.45, 0.8, tt)
+    var drain = root.smooth(0.25, 0.7, tt)
+    var s = {
+      head: root.fromPos + d * hp,
+      tail: root.fromPos + d * tp,
+      headLen: H * 0.75 + (L - H * 0.75) * grow,
+      headThick: H * 0.75 + H * 0.25 * grow,
+      tailLen: L + (H * 0.5 - L) * drain,
+      tailThick: H + (H * 0.45 - H) * drain,
+      neck: Math.max(0.75, H * 0.09),
+      color: Qt.tint(root.fromColor, Qt.rgba(root.toColor.r, root.toColor.g, root.toColor.b, hp))
+    }
+    // Landing: squash and stretch that settles out.
+    if (tt > 0.66) {
+      var w = (tt - 0.66) / 0.34
+      var squash = Math.sin(w * Math.PI * 2.5) * Math.pow(1 - w, 2) * 0.55
+      s.headThick *= 1 + squash
+      s.headLen *= 1 - squash * 0.5
+    }
+    return s
+  }
+
+  function splash(at, dir) {
+    var next = root.drops.slice()
+    var count = 4 + Math.floor(Math.random() * 3)
+    for (var i = 0; i < count; i++) {
+      next.push({
+        u: at + (Math.random() - 0.5) * root.pillLength * 0.6,
+        v: (Math.random() - 0.5) * root.thickness * 0.4,
+        vu: (Math.random() * 50 + 10) * dir * (Math.random() < 0.3 ? -1 : 1),
+        vv: (Math.random() < 0.5 ? -1 : 1) * (Math.random() * 40 + 30),
+        r: Math.random() * 1.3 + 1,
+        life: 1
+      })
+    }
+    root.drops = next
+  }
+
+  onShownIndexChanged: Qt.callLater(root.moveTo)
+  onIdsChanged: Qt.callLater(root.moveTo)
+
+  function moveTo() {
+    var index = root.shownIndex
+    var pos = root.centerOf(index)
+    if (index < 0 || pos < 0) return
+    if (root.toPos < 0 || Style.reduceMotion) {
+      root.fromPos = root.toPos = pos
+      root.fromColor = root.toColor = root.tint(index)
+      root.t = 1
+      canvas.requestPaint()
+      return
+    }
+    if (Math.abs(pos - root.toPos) < 0.5) {
+      root.toColor = root.tint(index)
+      canvas.requestPaint()
+      return
+    }
+    // Mid-flight, the liquid sets off again from wherever it got to.
+    var s = root.shape(root.t)
+    root.fromPos = root.t < 1 ? (s.head + s.tail) / 2 : root.toPos
+    root.fromColor = root.t < 1 ? s.color : root.toColor
+    root.toPos = pos
+    root.toColor = root.tint(index)
+    root.splashed = false
+    flow.restart()
+  }
+
+  onTChanged: {
+    if (!root.splashed && root.t >= 0.66) {
+      root.splashed = true
+      root.splash(root.toPos, root.toPos >= root.fromPos ? 1 : -1)
+    }
+  }
+
+  FrameAnimation {
+    running: flow.running || root.drops.length > 0
+    onTriggered: {
+      var dt = Math.min(0.05, frameTime)
+      if (root.drops.length > 0) {
+        var next = []
+        for (var i = 0; i < root.drops.length; i++) {
+          var p = root.drops[i]
+          p.u += p.vu * dt
+          p.v += p.vv * dt
+          p.vv += 260 * dt * (p.vv < 0 ? 1 : 0.6)
+          p.life -= dt / 0.55
+          if (p.life > 0) next.push(p)
+        }
+        root.drops = next
+      }
+      canvas.requestPaint()
+    }
+  }
+
+  implicitWidth: (root.vertical ? root.barSize : row.implicitWidth) + trailingGap
+  implicitHeight: root.vertical ? row.implicitHeight : root.barSize
+
+  Canvas {
+    id: canvas
+    // Room past the widget's edges for the splash.
+    readonly property real spill: Style.space(6)
+    x: -spill
+    y: -spill
+    width: row.width + spill * 2
+    height: row.height + spill * 2
+    renderStrategy: Canvas.Cooperative
+
+    onPaint: {
+      var ctx = getContext("2d")
+      ctx.reset()
+      ctx.clearRect(0, 0, width, height)
+      var cross = (root.vertical ? row.width : row.height) / 2 + spill
+      // Draw along u (the row) and v (across it); a vertical bar turns it.
+      if (root.vertical) {
+        ctx.translate(width, 0)
+        ctx.rotate(Math.PI / 2)
+      }
+      function capsule(c, len, thick) {
+        if (len <= thick) {
+          ctx.ellipse(spill + c - len / 2, cross - thick / 2, len, thick)
+        } else {
+          ctx.roundedRect(spill + c - len / 2, cross - thick / 2, len, thick, thick / 2, thick / 2)
+        }
+      }
+
+      // Dots
+      for (var i = 0; i < root.ids.length; i++) {
+        var c = root.centerOf(i)
+        if (c < 0) continue
+        var item = slots.itemAt(i)
+        ctx.globalAlpha = item && (item.occupied || i === root.shownIndex) ? 1 : 0.4
+        ctx.fillStyle = root.tint(i)
+        ctx.beginPath()
+        ctx.ellipse(spill + c - root.dotSize / 2, cross - root.dotSize / 2, root.dotSize, root.dotSize)
+        ctx.fill()
+      }
+      ctx.globalAlpha = 1
+      if (root.toPos < 0) return
+
+      var s = root.shape(root.t)
+      ctx.fillStyle = s.color
+
+      // Neck between tail and head, pinched in the middle.
+      var gap = Math.abs(s.head - s.tail)
+      if (root.t < 1 && gap > 1 && root.t < 0.7) {
+        var a = Math.min(s.head, s.tail), b = Math.max(s.head, s.tail)
+        var headFirst = s.head < s.tail
+        var ha = (headFirst ? s.headThick : s.tailThick) / 2 * 0.9
+        var hb = (headFirst ? s.tailThick : s.headThick) / 2 * 0.9
+        var n = s.neck
+        // Pinch off each cap over k, then a thin strand between them.
+        var A = spill + a + (headFirst ? s.headLen : s.tailLen) / 2 * 0.55
+        var B = spill + b - (headFirst ? s.tailLen : s.headLen) / 2 * 0.55
+        var k = Math.max(0.5, Math.min((B - A) / 2, root.thickness * 0.8))
+        ctx.beginPath()
+        ctx.moveTo(A, cross - ha)
+        ctx.bezierCurveTo(A + k * 0.5, cross - ha, A + k * 0.5, cross - n, A + k, cross - n)
+        ctx.lineTo(B - k, cross - n)
+        ctx.bezierCurveTo(B - k * 0.5, cross - n, B - k * 0.5, cross - hb, B, cross - hb)
+        ctx.lineTo(B, cross + hb)
+        ctx.bezierCurveTo(B - k * 0.5, cross + hb, B - k * 0.5, cross + n, B - k, cross + n)
+        ctx.lineTo(A + k, cross + n)
+        ctx.bezierCurveTo(A + k * 0.5, cross + n, A + k * 0.5, cross + ha, A, cross + ha)
+        ctx.closePath()
+        ctx.fill()
+      }
+
+      if (root.t < 0.7) {
+        ctx.beginPath()
+        capsule(s.tail, s.tailLen, s.tailThick)
+        ctx.fill()
+      }
+      ctx.beginPath()
+      capsule(s.head, s.headLen, s.headThick)
+      ctx.fill()
+
+      // Splash
+      for (var j = 0; j < root.drops.length; j++) {
+        var p = root.drops[j]
+        ctx.globalAlpha = Math.max(0, p.life)
+        ctx.beginPath()
+        ctx.ellipse(spill + p.u - p.r, cross + p.v - p.r, p.r * 2, p.r * 2)
+        ctx.fill()
+      }
+      ctx.globalAlpha = 1
+    }
+  }
+
+  Connections {
+    target: root
+    function onFgChanged() { root.moveTo(); canvas.requestPaint() }
+  }
+  Connections {
+    target: Color
+    function onAccentChanged() { root.toColor = root.tint(root.shownIndex); canvas.requestPaint() }
+  }
+
+  Grid {
+    id: row
+    columns: root.vertical ? 1 : Math.max(1, root.ids.length)
 
     Repeater {
-      model: root.workspaceIds()
+      id: slots
+      model: root.ids
 
-      WidgetButton {
+      Item {
         required property int modelData
+        required property int index
 
         readonly property var workspace: root.workspaceById(modelData)
         readonly property bool occupied: workspace !== null && workspace.toplevels.values.length > 0
-        readonly property bool shown: root.monitor !== null && root.monitor.activeWorkspace !== null && root.monitor.activeWorkspace.id === modelData
-        readonly property int slot: root.slotOf(modelData)
-        readonly property bool firstGuest: root.blockOf(modelData) !== root.block && index > 0 && root.blockOf(root.workspaceIds()[index - 1]) === root.block
-        required property int index
+        readonly property bool shown: index === root.shownIndex
 
-        // A gap sets visiting workspaces apart from the monitor's own.
-        Layout.leftMargin: firstGuest && !root.vertical ? Style.space(6) : 0
-        Layout.topMargin: firstGuest && root.vertical ? Style.space(6) : 0
+        width: root.vertical ? root.barSize : root.slotSize
+        height: root.vertical ? root.slotSize : root.barSize
+        onOccupiedChanged: canvas.requestPaint()
+        onXChanged: Qt.callLater(root.moveTo)
+        onYChanged: Qt.callLater(root.moveTo)
 
-        bar: root.bar
-        text: shown ? root.modeGlyph(root.activeMode) : (slot === root.slots ? "0" : String(slot))
-        opacity: occupied || shown ? 1 : 0.5
-        horizontalMargin: 6
-        verticalPadding: 6
-        fixedWidth: root.vertical ? root.barSize : Style.space(20)
-        fixedHeight: root.barSize
-        onPressed: function() {
-          if (shown) root.cycleLayout()
-          else root.focusWorkspace(modelData)
+        MouseArea {
+          anchors.fill: parent
+          cursorShape: Qt.PointingHandCursor
+          onClicked: {
+            if (parent.shown) root.cycleLayout()
+            else root.focusWorkspace(parent.modelData)
+          }
+          onWheel: function(wheel) { root.scrollWorkspaces(wheel.angleDelta.y) }
         }
-        onWheelMoved: function(delta) { root.scrollWorkspaces(delta) }
       }
     }
   }
