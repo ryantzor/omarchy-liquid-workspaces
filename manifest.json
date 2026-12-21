@@ -4,7 +4,7 @@
   "name": "Liquid Workspaces",
   "version": "1.0.0",
   "author": "Ryan Tuller",
-  "description": "Workspace dots with a red Akira bike that pops a wheelie, tears across to the active dot with a glowing tail-light trail, and settles level on the ground",
+  "description": "Workspace dots with a long, low red Akira bike that pops a wheelie, tears across to the active dot throwing sparks and a tail-light trail, and settles level on the ground. Silhouette referenced from \"Kaneda's Bike (Akira)\" by Mike BlueG (CC-BY 4.0); vector paths only, mesh not shipped",
   "kinds": [
     "bar-widget"
   ],
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "Liquid Workspaces",
-    "description": "Workspace dots with a red Akira bike that pops a wheelie, tears across to the active dot with a glowing tail-light trail, and settles level on the ground",
+    "description": "Workspace dots with a long, low red Akira bike that pops a wheelie, tears across to the active dot throwing sparks and a tail-light trail, and settles level on the ground. Silhouette referenced from \"Kaneda's Bike (Akira)\" by Mike BlueG (CC-BY 4.0); vector paths only, mesh not shipped",
     "category": "Compositor",
     "allowMultiple": false
   },

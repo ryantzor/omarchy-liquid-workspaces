@@ -417,14 +417,23 @@ BarWidget {
   // the bar, so it fits between the bar's edges at any size.
 
   readonly property bool bikeOn: root.setting("bike", true)
-  readonly property color bikeRed: "#e21a2b"
-  readonly property color bikeRedLight: "#ff5a4a"
-  readonly property color bikeRedDark: "#8d0c1b"
+  // Akira blood-red pod palette (model reference: Kaneda's Bike by Mike BlueG,
+  // CC-BY 4.0; the silhouette is redrawn as vector Canvas paths, not shipped).
+  readonly property color bikeRed: "#E15A3C"
+  readonly property color bikeRedLight: "#FF7A55"
+  readonly property color bikeRedDark: "#8A2E1F"
+  readonly property color bikeBlack: "#0F0F0F"
+  readonly property color bikePanel: "#1E1E1E"
+  readonly property color bikeSilverHi: "#969696"
+  readonly property color bikeSilver: "#787878"
+  readonly property color bikeSilverLo: "#5A5A5A"
+  readonly property color bikeGold: "#B4874B"
+  readonly property color bikeTail: "#FF4A3A"
 
   readonly property real bikeUnit: root.barSize / 26
   readonly property real bikeFrontX: 16.8
-  // Middle of the bike along its length, so it can lie centred on a dot.
-  readonly property real bikeMid: 9.25
+  // Middle of the long, low pod along its length, so it centres on a dot.
+  readonly property real bikeMid: 8.6
   readonly property real bikeGround: root.thickness * 0.55 + 1
 
   // off | rise | rest | wheelie | ride | arrive
@@ -445,9 +454,12 @@ BarWidget {
   property real bikeToScale: 1
   property int bikeDir: 1
   property real bikeSpin: 0
+  property real bikeSpinF: 0
   property real bikeRev: 0
   property real bikeClock: 0
   property real bikePuffClock: 0
+  property real bikeSparkClock: 0
+  property real bikeSparkFClock: 0
   property var bikePuffs: []
   property int bikeWorkspace: -1
 
@@ -467,6 +479,8 @@ BarWidget {
     root.bikeT = 0
     root.bikeClock = 0
     root.bikePuffClock = 0
+    root.bikeSparkClock = 0
+    root.bikeSparkFClock = 0
     root.bikePhaseDur = duration === undefined ? 0 : duration
   }
 
@@ -493,6 +507,7 @@ BarWidget {
     root.bikeFromScale = 0.62
     root.bikeToScale = 1
     root.bikeSpin = 0
+    root.bikeSpinF = 0
     root.bikeRev = 0
     root.bikePuffs = []
     root.bikeEnter("rise", Style.duration(300))
@@ -509,6 +524,7 @@ BarWidget {
     root.bikeTilt = 0
     root.bikeAlpha = 1
     root.bikeScale = 1
+    root.bikeSpinF = root.bikeSpin
     canvas.requestPaint()
   }
 
@@ -546,7 +562,7 @@ BarWidget {
     // centred on the new dot, level on the ground.
     root.bikeToU = u - dir * root.bikeMid
     root.bikeFromTilt = root.bikeTilt
-    root.bikeToTilt = 20
+    root.bikeToTilt = 33
     root.bikeFromAlpha = root.bikeAlpha
     root.bikeToAlpha = 1
     root.bikeFromScale = root.bikeScale
@@ -576,6 +592,57 @@ BarWidget {
     root.bikePuffs = next
   }
 
+  function bikePushParticle(p) {
+    var next = root.bikePuffs.slice()
+    next.push(p)
+    if (next.length > 80) next = next.slice(next.length - 80)
+    root.bikePuffs = next
+  }
+
+  // Akira's electric motor cracks green off the front wheel at speed.
+  function bikeSparkFront(strength) {
+    var dir = root.bikeDir
+    var u = root.bikeU + dir * root.bikeFrontX
+    var v = root.bikeCross() + root.bikeGround - 0.4
+    var count = 1 + (Math.random() < 0.35 ? 1 : 0)
+    for (var i = 0; i < count; i++) {
+      root.bikePushParticle({
+        kind: "spark",
+        green: true,
+        u: u + (Math.random() - 0.5) * 1.2,
+        v: v - Math.random() * 1.6,
+        vu: (Math.random() - 0.5) * 44 * (0.6 + strength * 0.4),
+        vv: (Math.random() - 0.5) * 24 * (0.6 + strength * 0.4),
+        g: 0,
+        life: 1,
+        decay: 0.07 + Math.random() * 0.05,
+        hot: Math.random() < 0.35
+      })
+    }
+  }
+
+  // Friction sparks skitter rearward off the loaded rear tyre.
+  function bikeSparkRear(strength) {
+    var dir = root.bikeDir
+    var u = root.bikeU
+    var v = root.bikeCross() + root.bikeGround - 0.5
+    var count = 1 + (Math.random() < 0.45 ? 1 : 0)
+    for (var i = 0; i < count; i++) {
+      root.bikePushParticle({
+        kind: "spark",
+        green: false,
+        u: u + (Math.random() - 0.5) * 1.5,
+        v: v - Math.random() * 0.6,
+        vu: -dir * (18 + Math.random() * 38) * (0.5 + strength * 0.5),
+        vv: -(4 + Math.random() * 20),
+        g: 140,
+        life: 1,
+        decay: 0.07 + Math.random() * 0.05,
+        hot: Math.random() < 0.4
+      })
+    }
+  }
+
   function bikeStepPuffs(dt) {
     if (root.bikePuffs.length === 0) return
     var next = []
@@ -602,13 +669,20 @@ BarWidget {
     if (root.bikePhase === "rest") {
       if (root.bikeRev > 0.002) {
         root.bikeRev = Math.max(0, root.bikeRev - dt / 0.85)
-        root.bikeSpin = (root.bikeSpin + (4 + root.bikeRev * 38) * dt) % (Math.PI * 2)
+        root.bikeSpin = (root.bikeSpin + (6 + root.bikeRev * 55) * dt) % (Math.PI * 2)
         // Idle burnout: the bike stays level and just shudders a little.
         root.bikeTilt = Math.sin(root.bikeClock * 30) * 0.7 * Math.min(1, root.bikeRev * 1.5)
         root.bikePuffClock += dt
-        if (root.bikePuffClock >= 0.1) {
+        if (root.bikePuffClock >= 0.08) {
           root.bikePuffClock = 0
           root.bikePuff(0.5 + root.bikeRev * 0.5, false)
+        }
+        if (root.bikeRev > 0.25) {
+          root.bikeSparkClock += dt
+          if (root.bikeSparkClock >= 0.085) {
+            root.bikeSparkClock = 0
+            root.bikeSparkRear(0.7)
+          }
         }
         if (root.bikeRev <= 0.002) {
           root.bikeRev = 0
@@ -627,10 +701,16 @@ BarWidget {
       root.bikeTilt = 0
       root.bikeAlpha = root.bikeFromAlpha + (root.bikeToAlpha - root.bikeFromAlpha) * Math.min(1, t * 2.4)
       root.bikeSpin = (root.bikeSpin + (8 + 22 * rise) * dt) % (Math.PI * 2)
+      root.bikeSpinF = (root.bikeSpinF + 6 * rise * dt) % (Math.PI * 2)
       root.bikePuffClock += dt
       if (t > 0.4 && root.bikePuffClock >= 0.1) {
         root.bikePuffClock = 0
         root.bikePuff(0.5, false)
+      }
+      root.bikeSparkFClock += dt
+      if (t > 0.45 && root.bikeSparkFClock >= 0.1) {
+        root.bikeSparkFClock = 0
+        root.bikeSparkFront(0.55)
       }
       if (t >= 1) {
         root.bikeTilt = 0
@@ -639,47 +719,80 @@ BarWidget {
         root.bikeEnter("rest")
       }
     } else if (root.bikePhase === "wheelie") {
-      var pop = root.easeOut(t)
+      // Caused lift: a short rear squat pre-load, then an ease-out pop to 36°
+      // with a little overshoot before settling at 33°.
+      var pop
+      if (t < 0.15) pop = -2 * (t / 0.15)
+      else if (t < 0.85) pop = -2 + 38 * root.easeOut((t - 0.15) / 0.70)
+      else pop = 36 - 3 * root.smooth(0, 1, (t - 0.85) / 0.15)
       root.bikeU = root.bikeFromU
-      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * pop
+      root.bikeTilt = pop
       root.bikeAlpha = root.bikeFromAlpha + (root.bikeToAlpha - root.bikeFromAlpha) * Math.min(1, t * 4)
       root.bikeScale = root.bikeFromScale + (root.bikeToScale - root.bikeFromScale) * Math.min(1, t * 4)
-      root.bikeSpin = (root.bikeSpin + (24 + 42 * pop) * dt) % (Math.PI * 2)
+      root.bikeSpin = (root.bikeSpin + (24 + 66 * Math.max(0, (pop + 2) / 38)) * dt) % (Math.PI * 2)
       root.bikePuffClock += dt
       if (root.bikePuffClock >= 0.05) {
         root.bikePuffClock = 0
         root.bikePuff(0.85, false)
       }
+      if (t > 0.15) {
+        root.bikeSparkClock += dt
+        if (root.bikeSparkClock >= 0.06) {
+          root.bikeSparkClock = 0
+          root.bikeSparkRear(0.85)
+        }
+        root.bikeSparkFClock += dt
+        if (root.bikeSparkFClock >= 0.09) {
+          root.bikeSparkFClock = 0
+          root.bikeSparkFront(0.6)
+        }
+      }
       if (t >= 1) {
         var distance = Math.abs(root.bikeToU - root.bikeFromU)
         root.bikeFromTilt = root.bikeTilt
-        root.bikeToTilt = 4
+        root.bikeToTilt = 6
         root.bikeEnter("ride", Style.duration(190 + Math.min(190, distance * 1.15)))
       }
     } else if (root.bikePhase === "ride") {
       var glide = root.easeInOut(t)
+      var prevU = root.bikeU
       root.bikeU = root.bikeFromU + (root.bikeToU - root.bikeFromU) * glide
+      // Roll, don't moonwalk: wheel angle follows distance travelled.
+      var travel = Math.abs(root.bikeU - prevU) / Math.max(0.01, root.bikeUnit * root.bikeScale)
+      root.bikeSpin = (root.bikeSpin + travel / 2.73) % (Math.PI * 2)
+      root.bikeSpinF = (root.bikeSpinF + travel / 2.64) % (Math.PI * 2)
       root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * root.smooth(0, 0.6, t)
-      root.bikeSpin = (root.bikeSpin + 52 * dt) % (Math.PI * 2)
       root.bikePuffClock += dt
-      if (root.bikePuffClock >= 0.05) {
+      if (root.bikePuffClock >= 0.075) {
         root.bikePuffClock = 0
-        root.bikePuff(0.55, false)
+        root.bikePuff(0.45, false)
+      }
+      root.bikeSparkFClock += dt
+      if (root.bikeSparkFClock >= 0.085) {
+        root.bikeSparkFClock = 0
+        root.bikeSparkFront(0.65)
       }
       if (t >= 1) {
-        // Touch down level on the new dot.
         root.bikeU = root.bikeToU
+        // Brake clunk: it dips slightly nose-down before rebounding level.
         root.bikeFromTilt = root.bikeTilt
-        root.bikeToTilt = 0
-        root.bikeEnter("arrive", Style.duration(200))
+        root.bikeToTilt = -2
+        root.bikeEnter("arrive", Style.duration(260))
+        root.bikeSparkRear(1.3)
+        root.bikeSparkRear(0.9)
+        root.bikePuff(0.55, false)
       }
     } else if (root.bikePhase === "arrive") {
-      var settle = root.easeOut(t)
       root.bikeU = root.bikeToU
-      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * settle
+      if (t < 0.4) {
+        root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * root.easeOut(t / 0.4)
+      } else {
+        root.bikeTilt = root.bikeToTilt + (0 - root.bikeToTilt) * root.easeOut((t - 0.4) / 0.6)
+      }
       if (t >= 1) {
         root.bikeTilt = 0
         root.bikeSpin = 0
+        root.bikeSpinF = 0
         root.bikeEnter("rest")
       }
     }
@@ -696,10 +809,11 @@ BarWidget {
       var pose = root.previewBike
       state = {
         u: pu - root.bikeMid,
-        tilt: pose === "wheelie" ? 20 : (pose === "ride" ? 6 : 0),
+        tilt: pose === "wheelie" ? 33 : (pose === "ride" ? 6 : 0),
         alpha: 1,
         dir: 1,
         spin: 0.7,
+        spinF: 0.7,
         scale: 1
       }
     } else {
@@ -709,6 +823,7 @@ BarWidget {
         alpha: root.bikeAlpha,
         dir: root.bikeDir,
         spin: root.bikeSpin,
+        spinF: root.bikeSpinF,
         scale: root.bikeScale
       }
     }
@@ -722,11 +837,17 @@ BarWidget {
       var p = root.bikePuffs[i]
       var life = Math.max(0, p.life)
       if (p.kind === "spark") {
-        ctx.globalAlpha = life * 0.9
-        ctx.fillStyle = p.hot ? "#ffd27a" : "#ff6a3d"
+        // Green electric crackle off the front rim; orange friction off the
+        // rear tyre.
+        var sc = p.green ? (p.hot ? "#CFFF9A" : "#7CFF5A") : (p.hot ? "#FFD27A" : "#FF6A3D")
+        ctx.globalAlpha = Math.min(1, life * 1.15)
+        ctx.strokeStyle = sc
+        ctx.lineWidth = 0.85
+        ctx.lineCap = "round"
         ctx.beginPath()
-        ctx.ellipse(root.spill + p.u - 0.6, p.v - 0.6, 1.2, 1.2)
-        ctx.fill()
+        ctx.moveTo(root.spill + p.u, p.v)
+        ctx.lineTo(root.spill + p.u - p.vu * 0.022, p.v - p.vv * 0.022)
+        ctx.stroke()
       } else {
         var pr = p.r * (1.7 - life * 0.7)
         var smoke = ctx.createRadialGradient(root.spill + p.u, p.v, 0, root.spill + p.u, p.v, pr)
@@ -758,17 +879,19 @@ BarWidget {
       var trailPower = 0
       if (root.bikePhase === "wheelie") trailPower = root.smooth(0, 0.3, root.bikeT)
       else if (root.bikePhase === "ride") trailPower = 1
-      else if (root.bikePhase === "arrive") trailPower = 1 - root.bikeT
+      else if (root.bikePhase === "arrive") trailPower = 1 - root.smooth(0, 0.55, root.bikeT)
       if (trailPower > 0.01) {
-        var tailX = x + state.dir * (-0.8) * bs
-        var tailY = ground - 5.0 * bs
-        var trailLen = (11 + 13 * trailPower) * bs
+        // Follow the tail light through the wheelie tilt.
+        var tailTh = state.tilt * Math.PI / 180
+        var tailX = x + state.dir * (-2.45 * Math.cos(tailTh) - 4.9 * Math.sin(tailTh)) * bs
+        var tailY = ground + (2.45 * Math.sin(tailTh) - 4.9 * Math.cos(tailTh)) * bs
+        var trailLen = (12 + 15 * trailPower) * bs
         var trail = ctx.createLinearGradient(tailX, tailY, tailX - state.dir * trailLen, tailY)
-        trail.addColorStop(0, Qt.rgba(root.bikeRedLight.r, root.bikeRedLight.g, root.bikeRedLight.b, 0.85 * trailPower * state.alpha))
-        trail.addColorStop(0.35, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0.45 * trailPower * state.alpha))
+        trail.addColorStop(0, Qt.rgba(root.bikeTail.r, root.bikeTail.g, root.bikeTail.b, 0.9 * trailPower * state.alpha))
+        trail.addColorStop(0.38, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0.48 * trailPower * state.alpha))
         trail.addColorStop(1, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0))
         ctx.strokeStyle = trail
-        ctx.lineWidth = 1.8 * bs
+        ctx.lineWidth = 1.9 * bs
         ctx.lineCap = "round"
         ctx.beginPath()
         ctx.moveTo(tailX, tailY)
@@ -777,8 +900,8 @@ BarWidget {
 
         // A thin white-hot core close to the tail light.
         var core = ctx.createLinearGradient(tailX, tailY, tailX - state.dir * trailLen * 0.5, tailY)
-        core.addColorStop(0, Qt.rgba(1, 0.9, 0.85, 0.7 * trailPower * state.alpha))
-        core.addColorStop(1, Qt.rgba(1, 0.9, 0.85, 0))
+        core.addColorStop(0, Qt.rgba(1, 0.92, 0.88, 0.75 * trailPower * state.alpha))
+        core.addColorStop(1, Qt.rgba(1, 0.92, 0.88, 0))
         ctx.strokeStyle = core
         ctx.lineWidth = 0.65 * bs
         ctx.beginPath()
@@ -807,173 +930,326 @@ BarWidget {
     ctx.translate(x, ground)
     ctx.scale(bs * state.dir, bs)
     ctx.rotate(-state.tilt * Math.PI / 180)
-    root.drawBike(ctx, state.spin)
+    root.drawBike(ctx, state.spin, state.spinF, !preview && root.bikePhase === "ride")
     ctx.restore()
     ctx.globalAlpha = 1
   }
 
-  function drawBikeWheel(ctx, cx, cy, r, spin) {
+  function drawBikeWheel(ctx, cx, cy, r, spin, blur) {
     ctx.save()
     ctx.translate(cx, cy)
-    ctx.fillStyle = "#0b0a12"
+
+    // Wide slick tyre.
+    ctx.fillStyle = root.bikeBlack
     ctx.beginPath()
     ctx.arc(0, 0, r, 0, Math.PI * 2)
     ctx.fill()
-
-    ctx.strokeStyle = "#4a4260"
-    ctx.lineWidth = 0.5
+    ctx.strokeStyle = root.bikePanel
+    ctx.lineWidth = 0.55
     ctx.beginPath()
-    ctx.arc(0, 0, r - 0.45, 0, Math.PI * 2)
+    ctx.arc(0, 0, r - 0.34, 0, Math.PI * 2)
     ctx.stroke()
 
-    ctx.rotate(spin)
-    ctx.strokeStyle = "#a79cc4"
-    ctx.lineWidth = 0.45
-    for (var i = 0; i < 3; i++) {
-      var a = i * Math.PI * 2 / 3
-      ctx.beginPath()
-      ctx.moveTo(0, 0)
-      ctx.lineTo(Math.cos(a) * (r - 0.9), Math.sin(a) * (r - 0.9))
-      ctx.stroke()
+    // Silver rim and inner lip.
+    ctx.strokeStyle = root.bikeSilver
+    ctx.lineWidth = 0.5
+    ctx.beginPath()
+    ctx.arc(0, 0, r - 0.76, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = root.bikeSilverLo
+    ctx.lineWidth = 0.3
+    ctx.beginPath()
+    ctx.arc(0, 0, r - 1.08, 0, Math.PI * 2)
+    ctx.stroke()
+
+    if (blur) {
+      // At speed the spokes blur to ghost arcs.
+      ctx.strokeStyle = root.bikeSilverHi
+      ctx.lineWidth = 0.34
+      ctx.globalAlpha = 0.55
+      for (var b = 0; b < 2; b++) {
+        var a0 = spin * (b ? -0.7 : 0.7) + b * 1.7
+        ctx.beginPath()
+        ctx.arc(0, 0, r - 1.2, a0, a0 + 1.25)
+        ctx.stroke()
+      }
+      ctx.globalAlpha = 1
+    } else {
+      ctx.save()
+      ctx.rotate(spin)
+      ctx.strokeStyle = root.bikeSilverHi
+      ctx.lineWidth = 0.4
+      ctx.lineCap = "round"
+      for (var i = 0; i < 3; i++) {
+        var a = i * Math.PI * 2 / 3
+        ctx.beginPath()
+        ctx.moveTo(Math.cos(a) * 0.78, Math.sin(a) * 0.78)
+        ctx.lineTo(Math.cos(a) * (r - 1.15), Math.sin(a) * (r - 1.15))
+        ctx.stroke()
+      }
+      ctx.restore()
     }
 
-    ctx.fillStyle = root.bikeRed
+    // Gold hub.
+    ctx.fillStyle = root.bikeGold
     ctx.beginPath()
-    ctx.arc(0, 0, 0.75, 0, Math.PI * 2)
+    ctx.arc(0, 0, 0.78, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = root.bikePanel
+    ctx.beginPath()
+    ctx.arc(0, 0, 0.3, 0, Math.PI * 2)
     ctx.fill()
     ctx.restore()
   }
 
-  function drawBike(ctx, spin) {
-    root.drawBikeWheel(ctx, 0, -3.0, 3.0, spin)
-    root.drawBikeWheel(ctx, root.bikeFrontX, -2.7, 2.7, spin * 1.15)
-
-    // Tail lamp.
-    ctx.fillStyle = "#ffa58f"
-    ctx.beginPath()
-    ctx.arc(-1.1, -5.4, 0.7, 0, Math.PI * 2)
-    ctx.fill()
-
-    // Swingarm and fork.
-    ctx.strokeStyle = "#241d33"
-    ctx.lineWidth = 1.1
-    ctx.lineCap = "round"
-    ctx.beginPath()
-    ctx.moveTo(0.2, -3.2)
-    ctx.lineTo(4.6, -5.0)
-    ctx.moveTo(root.bikeFrontX, -2.9)
-    ctx.lineTo(root.bikeFrontX - 1.7, -5.6)
-    ctx.stroke()
-
-    // Red fairing: pointed tail, seat hump, long low nose.
+  function drawBike(ctx, spin, spinF, blur) {
+    // Full-length red monocoque fairing: pointed tail, low belly, long nose.
     ctx.fillStyle = root.bikeRed
     ctx.beginPath()
-    ctx.moveTo(-1.4, -5.0)
-    ctx.quadraticCurveTo(0.2, -7.0, 4.6, -8.7)
-    ctx.quadraticCurveTo(7.2, -9.4, 8.9, -8.1)
-    ctx.quadraticCurveTo(12.4, -7.2, 15.4, -6.6)
-    ctx.quadraticCurveTo(18.0, -6.1, 19.5, -4.9)
-    ctx.lineTo(19.9, -4.2)
-    ctx.quadraticCurveTo(17.2, -4.6, 14.0, -4.6)
-    ctx.quadraticCurveTo(9.4, -4.4, 6.0, -4.0)
-    ctx.quadraticCurveTo(2.0, -3.8, -0.6, -4.4)
+    ctx.moveTo(-2.65, -5.0)
+    ctx.quadraticCurveTo(-1.6, -6.3, 0.3, -7.6)
+    ctx.quadraticCurveTo(4.0, -8.6, 6.0, -8.65)
+    ctx.quadraticCurveTo(9.5, -8.3, 11.0, -8.0)
+    ctx.quadraticCurveTo(14.2, -7.4, 15.6, -6.9)
+    ctx.quadraticCurveTo(18.3, -5.4, 19.44, -4.95)
+    ctx.lineTo(18.4, -3.8)
+    ctx.quadraticCurveTo(16.0, -1.4, 14.8, -1.5)
+    ctx.quadraticCurveTo(11.0, -1.3, 9.0, -1.4)
+    ctx.quadraticCurveTo(5.0, -1.4, 3.2, -1.6)
+    ctx.quadraticCurveTo(0.4, -2.2, -0.8, -2.4)
+    ctx.quadraticCurveTo(-2.0, -3.0, -2.65, -5.0)
     ctx.closePath()
     ctx.fill()
 
-    // Light along the tank.
+    // Pinstripe highlight along the tank crest.
     ctx.strokeStyle = root.bikeRedLight
-    ctx.lineWidth = 0.55
-    ctx.beginPath()
-    ctx.moveTo(0.2, -6.4)
-    ctx.quadraticCurveTo(4.6, -8.2, 8.6, -7.8)
-    ctx.quadraticCurveTo(12.0, -7.0, 15.6, -6.2)
-    ctx.stroke()
-
-    // Dark underbelly.
-    ctx.fillStyle = root.bikeRedDark
-    ctx.beginPath()
-    ctx.moveTo(4.6, -4.3)
-    ctx.quadraticCurveTo(9.0, -4.8, 13.8, -4.9)
-    ctx.quadraticCurveTo(12.0, -3.6, 8.4, -3.5)
-    ctx.quadraticCurveTo(6.2, -3.6, 4.6, -4.3)
-    ctx.closePath()
-    ctx.fill()
-
-    // Seat.
-    ctx.fillStyle = "#191423"
-    ctx.beginPath()
-    ctx.moveTo(2.6, -8.3)
-    ctx.quadraticCurveTo(4.8, -9.2, 7.4, -8.8)
-    ctx.quadraticCurveTo(7.6, -8.0, 7.0, -7.6)
-    ctx.quadraticCurveTo(4.6, -7.9, 2.8, -7.4)
-    ctx.closePath()
-    ctx.fill()
-
-    // Windscreen.
-    ctx.fillStyle = "rgba(150,240,255,0.35)"
-    ctx.beginPath()
-    ctx.moveTo(14.4, -7.0)
-    ctx.quadraticCurveTo(16.6, -6.6, 17.8, -5.6)
-    ctx.lineTo(16.4, -5.9)
-    ctx.closePath()
-    ctx.fill()
-
-    // Headlight, with a little bloom.
-    var beam = ctx.createRadialGradient(19.4, -5.0, 0, 19.4, -5.0, 2.4)
-    beam.addColorStop(0, "rgba(220,250,255,0.55)")
-    beam.addColorStop(1, "rgba(220,250,255,0)")
-    ctx.fillStyle = beam
-    ctx.beginPath()
-    ctx.arc(19.4, -5.0, 2.4, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = "#eafcff"
-    ctx.beginPath()
-    ctx.arc(19.2, -5.0, 0.85, 0, Math.PI * 2)
-    ctx.fill()
-
-    // Rider, hunched over the tank, with a rim light so the suit reads on a
-    // dark bar.
-    ctx.strokeStyle = "#6b5c94"
-    ctx.lineWidth = 2.7
-    ctx.beginPath()
-    ctx.moveTo(5.0, -8.6)
-    ctx.quadraticCurveTo(6.6, -10.6, 9.0, -10.8)
-    ctx.stroke()
-
-    ctx.strokeStyle = "#241d33"
-    ctx.lineWidth = 2.0
-    ctx.beginPath()
-    ctx.moveTo(5.0, -8.6)
-    ctx.quadraticCurveTo(6.6, -10.6, 9.0, -10.8)
-    ctx.stroke()
-
-    ctx.lineWidth = 1.2
-    ctx.beginPath()
-    ctx.moveTo(9.0, -10.6)
-    ctx.lineTo(13.2, -8.6)
-    ctx.stroke()
-
-    ctx.beginPath()
-    ctx.moveTo(5.2, -8.4)
-    ctx.lineTo(7.4, -6.6)
-    ctx.lineTo(6.6, -5.2)
-    ctx.stroke()
-
-    // Helmet and visor.
-    ctx.fillStyle = "#2e2542"
-    ctx.beginPath()
-    ctx.arc(9.9, -11.2, 1.5, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = "#6b5c94"
-    ctx.lineWidth = 0.45
-    ctx.beginPath()
-    ctx.arc(9.9, -11.2, 1.5, Math.PI * 0.85, Math.PI * 1.75)
-    ctx.stroke()
-    ctx.strokeStyle = "#8af8ff"
     ctx.lineWidth = 0.5
     ctx.beginPath()
-    ctx.arc(9.9, -11.2, 1.05, -0.5, 0.7)
+    ctx.moveTo(1.8, -7.75)
+    ctx.quadraticCurveTo(5.5, -8.5, 9.5, -8.05)
+    ctx.quadraticCurveTo(12.5, -7.6, 15.0, -6.85)
     ctx.stroke()
+
+    // Pale windscreen / upper nose fairing (the signature white panel).
+    ctx.fillStyle = Qt.rgba(0.93, 0.96, 1.0, 0.88)
+    ctx.beginPath()
+    ctx.moveTo(9.3, -8.08)
+    ctx.quadraticCurveTo(13.8, -7.55, 17.2, -5.75)
+    ctx.lineTo(15.0, -4.95)
+    ctx.quadraticCurveTo(12.8, -6.25, 8.9, -6.95)
+    ctx.closePath()
+    ctx.fill()
+    ctx.strokeStyle = "rgba(220,245,255,0.7)"
+    ctx.lineWidth = 0.3
+    ctx.beginPath()
+    ctx.moveTo(9.2, -8.02)
+    ctx.quadraticCurveTo(13.8, -7.5, 17.2, -5.75)
+    ctx.stroke()
+
+    // Dark underbelly sliver.
+    ctx.fillStyle = root.bikeRedDark
+    ctx.beginPath()
+    ctx.moveTo(4.4, -2.5)
+    ctx.quadraticCurveTo(8.8, -2.0, 14.6, -2.25)
+    ctx.quadraticCurveTo(13.8, -1.55, 9.0, -1.45)
+    ctx.quadraticCurveTo(5.4, -1.5, 4.4, -2.5)
+    ctx.closePath()
+    ctx.fill()
+
+    // Side-panel seams.
+    ctx.globalAlpha = 0.5
+    ctx.strokeStyle = root.bikePanel
+    ctx.lineWidth = 0.36
+    ctx.beginPath()
+    ctx.moveTo(14.7, -5.8)
+    ctx.lineTo(12.6, -2.0)
+    ctx.moveTo(4.4, -5.7)
+    ctx.lineTo(3.2, -3.1)
+    ctx.stroke()
+    ctx.globalAlpha = 1
+
+    // Exposed engine case tucked low.
+    ctx.fillStyle = root.bikeSilverLo
+    ctx.beginPath()
+    ctx.arc(5.1, -3.15, 1.25, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = root.bikeSilverHi
+    ctx.lineWidth = 0.35
+    ctx.beginPath()
+    ctx.arc(5.1, -3.15, 1.05, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.fillStyle = root.bikeGold
+    ctx.beginPath()
+    ctx.arc(5.1, -3.15, 0.32, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Big wheels in front of the shell so the arches cut away cleanly.
+    root.drawBikeWheel(ctx, 0, -2.73, 2.73, spin, blur)
+    root.drawBikeWheel(ctx, root.bikeFrontX, -2.64, 2.64, spinF, blur)
+
+    // Swingarm and raked fork over the wheels.
+    ctx.lineCap = "round"
+    ctx.strokeStyle = root.bikeSilver
+    ctx.lineWidth = 1.0
+    ctx.beginPath()
+    ctx.moveTo(0, -2.45)
+    ctx.lineTo(3.6, -3.9)
+    ctx.stroke()
+
+    ctx.strokeStyle = root.bikeGold
+    ctx.lineWidth = 0.62
+    ctx.beginPath()
+    ctx.moveTo(root.bikeFrontX, -2.64)
+    ctx.lineTo(16.0, -4.0)
+    ctx.stroke()
+
+    ctx.strokeStyle = root.bikeSilverHi
+    ctx.lineWidth = 0.72
+    ctx.beginPath()
+    ctx.moveTo(16.0, -4.0)
+    ctx.lineTo(14.9, -4.7)
+    ctx.lineTo(13.6, -7.5)
+    ctx.stroke()
+
+    // Clip-on grip and a bar-end mirror nub.
+    ctx.strokeStyle = root.bikePanel
+    ctx.lineWidth = 0.88
+    ctx.beginPath()
+    ctx.moveTo(13.45, -7.55)
+    ctx.lineTo(14.35, -7.35)
+    ctx.stroke()
+    ctx.strokeStyle = root.bikeSilverHi
+    ctx.lineWidth = 0.35
+    ctx.beginPath()
+    ctx.moveTo(14.0, -7.4)
+    ctx.lineTo(14.35, -8.1)
+    ctx.stroke()
+    ctx.fillStyle = root.bikePanel
+    ctx.beginPath()
+    ctx.arc(14.4, -8.25, 0.55, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Low exhaust stub with gold collar.
+    ctx.strokeStyle = root.bikeSilver
+    ctx.lineWidth = 0.95
+    ctx.beginPath()
+    ctx.moveTo(5.5, -2.05)
+    ctx.lineTo(2.6, -2.35)
+    ctx.stroke()
+    ctx.strokeStyle = root.bikeGold
+    ctx.lineWidth = 0.8
+    ctx.beginPath()
+    ctx.moveTo(2.95, -2.31)
+    ctx.lineTo(2.45, -2.4)
+    ctx.stroke()
+
+    // Seat scoop sunk into the pod, piped in gold.
+    ctx.fillStyle = root.bikePanel
+    ctx.beginPath()
+    ctx.moveTo(1.5, -7.25)
+    ctx.quadraticCurveTo(4.5, -6.82, 7.6, -7.25)
+    ctx.lineTo(7.85, -6.6)
+    ctx.quadraticCurveTo(4.5, -6.32, 1.5, -6.65)
+    ctx.closePath()
+    ctx.fill()
+    ctx.strokeStyle = root.bikeGold
+    ctx.lineWidth = 0.28
+    ctx.beginPath()
+    ctx.moveTo(1.7, -7.22)
+    ctx.quadraticCurveTo(4.5, -6.8, 7.5, -7.2)
+    ctx.stroke()
+
+    // Recumbent rider, sunk low in the shell: rim light first then the dark
+    // suit so it reads on a dark bar.
+    ctx.lineCap = "round"
+    ctx.strokeStyle = "#6B5C94"
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.moveTo(4.6, -6.75)
+    ctx.quadraticCurveTo(6.1, -7.9, 7.9, -8.75)
+    ctx.stroke()
+    ctx.strokeStyle = "#241D33"
+    ctx.lineWidth = 1.8
+    ctx.beginPath()
+    ctx.moveTo(4.6, -6.75)
+    ctx.quadraticCurveTo(6.1, -7.9, 7.9, -8.75)
+    ctx.stroke()
+
+    // Arm reaching to the clip-ons.
+    ctx.strokeStyle = "#6B5C94"
+    ctx.lineWidth = 1.55
+    ctx.beginPath()
+    ctx.moveTo(7.9, -8.7)
+    ctx.lineTo(10.4, -8.0)
+    ctx.lineTo(13.45, -7.55)
+    ctx.stroke()
+    ctx.strokeStyle = "#241D33"
+    ctx.lineWidth = 1.0
+    ctx.beginPath()
+    ctx.moveTo(7.9, -8.7)
+    ctx.lineTo(10.4, -8.0)
+    ctx.lineTo(13.45, -7.55)
+    ctx.stroke()
+
+    // Leg bent, boot on the peg.
+    ctx.strokeStyle = "#6B5C94"
+    ctx.lineWidth = 1.7
+    ctx.beginPath()
+    ctx.moveTo(4.5, -6.65)
+    ctx.lineTo(2.8, -6.05)
+    ctx.lineTo(1.5, -5.35)
+    ctx.stroke()
+    ctx.strokeStyle = "#241D33"
+    ctx.lineWidth = 1.15
+    ctx.beginPath()
+    ctx.moveTo(4.5, -6.65)
+    ctx.lineTo(2.8, -6.05)
+    ctx.lineTo(1.5, -5.35)
+    ctx.stroke()
+
+    // Helmet just proud of the crest, cyan visor.
+    ctx.fillStyle = "#2E2542"
+    ctx.beginPath()
+    ctx.arc(9.3, -9.5, 1.45, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = "#6B5C94"
+    ctx.lineWidth = 0.45
+    ctx.beginPath()
+    ctx.arc(9.3, -9.5, 1.45, Math.PI * 0.85, Math.PI * 1.75)
+    ctx.stroke()
+    ctx.strokeStyle = "#8AF8FF"
+    ctx.lineWidth = 0.5
+    ctx.beginPath()
+    ctx.arc(9.3, -9.5, 1.02, -0.5, 0.7)
+    ctx.stroke()
+
+    // Tail-light cluster.
+    var tailGlow = ctx.createRadialGradient(-2.4, -5.0, 0, -2.4, -5.0, 1.5)
+    tailGlow.addColorStop(0, "rgba(255,74,58,0.55)")
+    tailGlow.addColorStop(1, "rgba(255,74,58,0)")
+    ctx.fillStyle = tailGlow
+    ctx.beginPath()
+    ctx.arc(-2.4, -5.0, 1.5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = root.bikeTail
+    for (var tl = 0; tl < 3; tl++) {
+      ctx.beginPath()
+      ctx.arc(-2.42, -5.32 + tl * 0.32, 0.26, 0, Math.PI * 2)
+      ctx.fill()
+    }
+
+    // Round nose headlight with bloom.
+    var beam = ctx.createRadialGradient(19.2, -4.95, 0, 19.2, -4.95, 2.4)
+    beam.addColorStop(0, "rgba(220,245,255,0.55)")
+    beam.addColorStop(1, "rgba(220,245,255,0)")
+    ctx.fillStyle = beam
+    ctx.beginPath()
+    ctx.arc(19.2, -4.95, 2.4, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = "#FFFFFF"
+    ctx.beginPath()
+    ctx.arc(19.2, -4.95, 0.85, 0, Math.PI * 2)
+    ctx.fill()
   }
 
   FrameAnimation {
