@@ -243,12 +243,10 @@ BarWidget {
     function refresh(): void { root.broadcast("refresh") }
   }
 
-  // ------------------------------------------------------------ liquid view
+  // ------------------------------------------------------------ workspace dots
   //
-  // Each workspace is a dot. The shown one is a pill of liquid: switching
-  // shoots a droplet at the new workspace on a thin neck, the rest of the
-  // pill drains along the neck into it, and it lands with a wobble and a
-  // splash that rains down over the desktop.
+  // Each workspace is a dot, coloured from the bar's text color at the first
+  // to the accent at the last. The bike sits on the one you are on.
 
   // The preview harness can start before the palette has a value; fall back to
   // the stock colors so the dots and the bike still draw.
@@ -263,11 +261,10 @@ BarWidget {
   }
   readonly property real slotSize: Style.space(22)
   readonly property real thickness: Math.max(8, Math.round(root.barSize * 0.36))
-  readonly property real pillLength: Math.round(root.slotSize * 0.78)
   readonly property real dotSize: Math.max(4, Math.round(root.thickness * 0.55))
   readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(1.5)
 
-  // Room past the widget's edges for the splash and the bike.
+  // Room past the widget's edges for the bike.
   readonly property real spill: Style.space(10)
 
   readonly property var ids: root.workspaceIds()
@@ -388,82 +385,17 @@ BarWidget {
     onTriggered: herdrWatch.running = true
   }
 
-  // ---- liquid state, along the row's axis
-  property real fromPos: -1
-  property real toPos: -1
-  property color fromColor: root.fg
-  property color toColor: root.fg
-  property real t: 1
-  property bool splashed: true
-  property var drops: []
-
-  NumberAnimation {
-    id: flow
-    target: root
-    property: "t"
-    from: 0
-    to: 1
-    duration: Style.duration(720)
-  }
-
+  // Easing shared by the bike animation.
   function clamp01(v) { return Math.max(0, Math.min(1, v)) }
   function smooth(a, b, v) { var x = clamp01((v - a) / (b - a)); return x * x * (3 - 2 * x) }
   function easeOut(v) { return 1 - Math.pow(1 - v, 3) }
   function easeInOut(v) { return v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2 }
 
-  // Head (where the liquid is going) and tail (what is left behind).
-  function shape(tt) {
-    var d = root.toPos - root.fromPos
-    var hp = root.easeOut(root.clamp01(tt / 0.38))
-    var tp = root.easeInOut(root.clamp01((tt - 0.25) / 0.45))
-    var H = root.thickness, L = root.pillLength
-    var grow = root.smooth(0.45, 0.8, tt)
-    var drain = root.smooth(0.25, 0.7, tt)
-    var s = {
-      head: root.fromPos + d * hp,
-      tail: root.fromPos + d * tp,
-      headLen: H * 0.75 + (L - H * 0.75) * grow,
-      headThick: H * 0.75 + H * 0.25 * grow,
-      tailLen: L + (H * 0.5 - L) * drain,
-      tailThick: H + (H * 0.45 - H) * drain,
-      neck: Math.max(0.75, H * 0.09),
-      color: Qt.tint(root.fromColor, Qt.rgba(root.toColor.r, root.toColor.g, root.toColor.b, hp))
-    }
-    // Landing: squash and stretch that settles out.
-    if (tt > 0.66) {
-      var w = (tt - 0.66) / 0.34
-      var squash = Math.sin(w * Math.PI * 2.5) * Math.pow(1 - w, 2) * 0.55
-      s.headThick *= 1 + squash
-      s.headLen *= 1 - squash * 0.5
-    }
-    return s
-  }
-
-  function splash(at, dir) {
-    var next = root.drops.slice()
-    var count = 14 + Math.floor(Math.random() * 6)
-    for (var i = 0; i < count; i++) {
-      // A few heavy blobs, the rest a spray of fine droplets.
-      var big = Math.random() < 0.2
-      var speed = big ? 0.6 + Math.random() * 0.4 : 0.4 + Math.random() * 0.9
-      next.push({
-        u: at + (Math.random() - 0.5) * root.pillLength * 0.8,
-        v: (Math.random() - 0.5) * root.thickness * 0.5,
-        vu: (Math.random() * 130 + 15) * speed * dir * (Math.random() < 0.35 ? -1 : 1),
-        vv: (Math.random() < 0.3 ? -1 : 1) * (Math.random() * 160 + 40) * speed,
-        r: big ? Math.random() * 2.5 + 3 : Math.random() * 1.8 + 1,
-        decay: 0.48 + Math.random() * 0.32,
-        life: 1
-      })
-    }
-    root.drops = next
-  }
-
-  // The slots move as the row is laid out; the liquid and the bike both
-  // measure their places from where the dots ended up.
+  // The slots move as the row is laid out; the bike measures its place from
+  // where the dots ended up.
   function rowMoved() {
-    root.moveTo()
     root.bikeSync()
+    canvas.requestPaint()
   }
 
   onShownIndexChanged: {
@@ -471,39 +403,6 @@ BarWidget {
   }
   onIdsChanged: {
     Qt.callLater(root.rowMoved)
-  }
-
-  function moveTo() {
-    var index = root.shownIndex
-    var pos = root.centerOf(index)
-    if (index < 0 || pos < 0) return
-    if (root.toPos < 0 || Style.reduceMotion) {
-      root.fromPos = root.toPos = pos
-      root.fromColor = root.toColor = root.tint(index)
-      root.t = 1
-      canvas.requestPaint()
-      return
-    }
-    if (Math.abs(pos - root.toPos) < 0.5) {
-      root.toColor = root.tint(index)
-      canvas.requestPaint()
-      return
-    }
-    // Mid-flight, the liquid sets off again from wherever it got to.
-    var s = root.shape(root.t)
-    root.fromPos = root.t < 1 ? (s.head + s.tail) / 2 : root.toPos
-    root.fromColor = root.t < 1 ? s.color : root.toColor
-    root.toPos = pos
-    root.toColor = root.tint(index)
-    root.splashed = false
-    flow.restart()
-  }
-
-  onTChanged: {
-    if (!root.splashed && root.t >= 0.66) {
-      root.splashed = true
-      root.splash(root.toPos, root.toPos >= root.fromPos ? 1 : -1)
-    }
   }
 
   // ---------------------------------------------------------------- the bike
@@ -853,6 +752,42 @@ BarWidget {
     ctx.ellipse(centre - 10 * bs, haloY - 10 * bs, 20 * bs, 20 * bs)
     ctx.fill()
 
+    // Akira-style long-exposure tail light: a hot red streak hanging off the
+    // back of the bike while it pops the wheelie and tears down the row.
+    if (!preview) {
+      var trailPower = 0
+      if (root.bikePhase === "wheelie") trailPower = root.smooth(0, 0.3, root.bikeT)
+      else if (root.bikePhase === "ride") trailPower = 1
+      else if (root.bikePhase === "arrive") trailPower = 1 - root.bikeT
+      if (trailPower > 0.01) {
+        var tailX = x + state.dir * (-0.8) * bs
+        var tailY = ground - 5.0 * bs
+        var trailLen = (11 + 13 * trailPower) * bs
+        var trail = ctx.createLinearGradient(tailX, tailY, tailX - state.dir * trailLen, tailY)
+        trail.addColorStop(0, Qt.rgba(root.bikeRedLight.r, root.bikeRedLight.g, root.bikeRedLight.b, 0.85 * trailPower * state.alpha))
+        trail.addColorStop(0.35, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0.45 * trailPower * state.alpha))
+        trail.addColorStop(1, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0))
+        ctx.strokeStyle = trail
+        ctx.lineWidth = 1.8 * bs
+        ctx.lineCap = "round"
+        ctx.beginPath()
+        ctx.moveTo(tailX, tailY)
+        ctx.lineTo(tailX - state.dir * trailLen, tailY)
+        ctx.stroke()
+
+        // A thin white-hot core close to the tail light.
+        var core = ctx.createLinearGradient(tailX, tailY, tailX - state.dir * trailLen * 0.5, tailY)
+        core.addColorStop(0, Qt.rgba(1, 0.9, 0.85, 0.7 * trailPower * state.alpha))
+        core.addColorStop(1, Qt.rgba(1, 0.9, 0.85, 0))
+        ctx.strokeStyle = core
+        ctx.lineWidth = 0.65 * bs
+        ctx.beginPath()
+        ctx.moveTo(tailX, tailY)
+        ctx.lineTo(tailX - state.dir * trailLen * 0.5, tailY)
+        ctx.stroke()
+      }
+    }
+
     // Speed streaks while it zooms.
     if (!preview && root.bikePhase === "ride") {
       var streak = Math.sin(root.bikeT * Math.PI)
@@ -912,6 +847,12 @@ BarWidget {
   function drawBike(ctx, spin) {
     root.drawBikeWheel(ctx, 0, -3.0, 3.0, spin)
     root.drawBikeWheel(ctx, root.bikeFrontX, -2.7, 2.7, spin * 1.15)
+
+    // Tail lamp.
+    ctx.fillStyle = "#ffa58f"
+    ctx.beginPath()
+    ctx.arc(-1.1, -5.4, 0.7, 0, Math.PI * 2)
+    ctx.fill()
 
     // Swingarm and fork.
     ctx.strokeStyle = "#241d33"
@@ -1036,25 +977,10 @@ BarWidget {
   }
 
   FrameAnimation {
-    running: flow.running || root.drops.length > 0 || root.bikeAnimating
+    running: root.bikeAnimating
     onTriggered: {
-      var dt = Math.min(0.05, frameTime)
-      if (root.drops.length > 0) {
-        var next = []
-        for (var i = 0; i < root.drops.length; i++) {
-          var p = root.drops[i]
-          p.u += p.vu * dt
-          p.v += p.vv * dt
-          p.vv += 520 * dt
-          p.vu *= Math.pow(0.6, dt)
-          p.life -= dt / p.decay
-          if (p.life > 0) next.push(p)
-        }
-        root.drops = next
-      }
-      root.bikeTick(dt)
+      root.bikeTick(Math.min(0.05, frameTime))
       canvas.requestPaint()
-      if (splashWindow.visible) splashCanvas.requestPaint()
     }
   }
 
@@ -1072,82 +998,12 @@ BarWidget {
     }
   }
 
-  // ---- splash past the bar
-  //
-  // The bar's surface is only as thick as the bar, so drops that leave it are
-  // drawn on a click-through layer over the whole screen. The bar draws the part
-  // of a drop inside its strip and this layer the part outside, so it is
-  // seamless whichever surface the compositor stacks on top.
-
-  readonly property var barWindow: root.QsWindow.window
-  readonly property string edge: root.bar && root.bar.position ? root.bar.position : (root.vertical ? "left" : "top")
-
-  PanelWindow {
-    id: splashWindow
-    screen: root.barWindow ? root.barWindow.screen : null
-    visible: !!root.barWindow && !root.underFullscreen && !(root.bar && root.bar.barHidden)
-      && (flow.running || root.drops.length > 0)
-    color: "transparent"
-    surfaceFormat.opaque: false
-    exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.namespace: "omarchy-workspaces-splash"
-    WlrLayershell.layer: WlrLayer.Top
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-    mask: Region {}
-
-    anchors { top: true; bottom: true; left: true; right: true }
-
-    Canvas {
-      id: splashCanvas
-      anchors.fill: parent
-      renderStrategy: Canvas.Cooperative
-
-      onPaint: {
-        var ctx = getContext("2d")
-        ctx.reset()
-        ctx.clearRect(0, 0, width, height)
-        if (root.drops.length === 0 || !root.barWindow) return
-
-        // Only outside the bar's strip; the bar draws inside it.
-        var bw = root.barWindow.width, bh = root.barWindow.height
-        ctx.beginPath()
-        if (root.edge === "bottom") ctx.rect(0, 0, width, height - bh)
-        else if (root.edge === "left") ctx.rect(bw, 0, width - bw, height)
-        else if (root.edge === "right") ctx.rect(0, 0, width - bw, height)
-        else ctx.rect(0, bh, width, height - bh)
-        ctx.clip()
-
-        // Line up with the widget's canvas, as it sits in the bar's surface.
-        var o = canvas.mapToItem(null, 0, 0)
-        var ox = o.x + (root.edge === "right" ? width - bw : 0)
-        var oy = o.y + (root.edge === "bottom" ? height - bh : 0)
-        ctx.translate(ox, oy)
-        var spill = canvas.spill
-        var cross = (root.vertical ? row.width : row.height) / 2 + spill
-        if (root.vertical) {
-          ctx.translate(canvas.width, 0)
-          ctx.rotate(Math.PI / 2)
-        }
-
-        var s = root.shape(root.t)
-        ctx.fillStyle = s.color
-        for (var j = 0; j < root.drops.length; j++) {
-          var p = root.drops[j]
-          ctx.globalAlpha = Math.max(0, p.life)
-          ctx.beginPath()
-          ctx.ellipse(spill + p.u - p.r, cross + p.v - p.r, p.r * 2, p.r * 2)
-          ctx.fill()
-        }
-      }
-    }
-  }
-
   implicitWidth: (root.vertical ? root.barSize : row.implicitWidth) + trailingGap
   implicitHeight: root.vertical ? row.implicitHeight : root.barSize
 
   Canvas {
     id: canvas
-    // Room past the widget's edges for the splash and the bike.
+    // Room past the widget's edges for the bike.
     readonly property real spill: root.spill
     x: -spill
     y: -spill
@@ -1165,14 +1021,6 @@ BarWidget {
         ctx.translate(width, 0)
         ctx.rotate(Math.PI / 2)
       }
-      function capsule(c, len, thick) {
-        if (len <= thick) {
-          ctx.ellipse(spill + c - len / 2, cross - thick / 2, len, thick)
-        } else {
-          ctx.roundedRect(spill + c - len / 2, cross - thick / 2, len, thick, thick / 2, thick / 2)
-        }
-      }
-
       // Glow behind workspaces that want attention, breathing with pulse.
       for (var g = 0; g < root.ids.length; g++) {
         var kind = root.attention[root.ids[g]]
@@ -1180,7 +1028,7 @@ BarWidget {
         var gc = root.centerOf(g)
         if (gc < 0) continue
         var col = kind === "alert" ? Color.urgent : root.tint(g)
-        var reach = (g === root.shownIndex ? root.pillLength / 2 : root.dotSize / 2) + root.thickness * (0.7 + 0.35 * root.pulse)
+        var reach = root.dotSize / 2 + root.thickness * (0.7 + 0.35 * root.pulse)
         var grad = ctx.createRadialGradient(spill + gc, cross, 0, spill + gc, cross, reach)
         grad.addColorStop(0, Qt.rgba(col.r, col.g, col.b, 0.85))
         grad.addColorStop(0.45, Qt.rgba(col.r, col.g, col.b, 0.35 + 0.25 * root.pulse))
@@ -1203,67 +1051,19 @@ BarWidget {
         ctx.fill()
       }
       ctx.globalAlpha = 1
-      if (root.toPos < 0) return
-
-      var s = root.shape(root.t)
-      ctx.fillStyle = s.color
-
-      // Neck between tail and head, pinched in the middle.
-      var gap = Math.abs(s.head - s.tail)
-      if (root.t < 1 && gap > 1 && root.t < 0.7) {
-        var a = Math.min(s.head, s.tail), b = Math.max(s.head, s.tail)
-        var headFirst = s.head < s.tail
-        var ha = (headFirst ? s.headThick : s.tailThick) / 2 * 0.9
-        var hb = (headFirst ? s.tailThick : s.headThick) / 2 * 0.9
-        var n = s.neck
-        // Pinch off each cap over k, then a thin strand between them.
-        var A = spill + a + (headFirst ? s.headLen : s.tailLen) / 2 * 0.55
-        var B = spill + b - (headFirst ? s.tailLen : s.headLen) / 2 * 0.55
-        var k = Math.max(0.5, Math.min((B - A) / 2, root.thickness * 0.8))
-        ctx.beginPath()
-        ctx.moveTo(A, cross - ha)
-        ctx.bezierCurveTo(A + k * 0.5, cross - ha, A + k * 0.5, cross - n, A + k, cross - n)
-        ctx.lineTo(B - k, cross - n)
-        ctx.bezierCurveTo(B - k * 0.5, cross - n, B - k * 0.5, cross - hb, B, cross - hb)
-        ctx.lineTo(B, cross + hb)
-        ctx.bezierCurveTo(B - k * 0.5, cross + hb, B - k * 0.5, cross + n, B - k, cross + n)
-        ctx.lineTo(A + k, cross + n)
-        ctx.bezierCurveTo(A + k * 0.5, cross + n, A + k * 0.5, cross + ha, A, cross + ha)
-        ctx.closePath()
-        ctx.fill()
-      }
-
-      if (root.t < 0.7) {
-        ctx.beginPath()
-        capsule(s.tail, s.tailLen, s.tailThick)
-        ctx.fill()
-      }
-      ctx.beginPath()
-      capsule(s.head, s.headLen, s.headThick)
-      ctx.fill()
 
       // The bike rides on the dot you are on.
       root.paintBike(ctx, cross)
-
-      // Splash
-      for (var j = 0; j < root.drops.length; j++) {
-        var p = root.drops[j]
-        ctx.globalAlpha = Math.max(0, p.life)
-        ctx.beginPath()
-        ctx.ellipse(spill + p.u - p.r, cross + p.v - p.r, p.r * 2, p.r * 2)
-        ctx.fill()
-      }
-      ctx.globalAlpha = 1
     }
   }
 
   Connections {
     target: root
-    function onFgChanged() { root.moveTo(); canvas.requestPaint() }
+    function onFgChanged() { canvas.requestPaint() }
   }
   Connections {
     target: Color
-    function onAccentChanged() { root.toColor = root.tint(root.shownIndex); canvas.requestPaint() }
+    function onAccentChanged() { canvas.requestPaint() }
   }
 
   Grid {
