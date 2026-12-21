@@ -186,7 +186,10 @@ BarWidget {
     root.bar.run(command)
   }
 
-  Component.onCompleted: refresh()
+  Component.onCompleted: {
+    refresh()
+    Qt.callLater(root.bikeSync)
+  }
   onMonitorChanged: root.showActiveMode()
 
   Connections {
@@ -247,12 +250,25 @@ BarWidget {
   // pill drains along the neck into it, and it lands with a wobble and a
   // splash that rains down over the desktop.
 
-  readonly property color fg: root.bar && root.bar.barForeground !== undefined ? root.bar.barForeground : Color.foreground
+  // The preview harness can start before the palette has a value; fall back to
+  // the stock colors so the dots and the bike still draw.
+  readonly property color fg: {
+    if (root.bar && root.bar.barForeground !== undefined) return root.bar.barForeground
+    var c = Color.foreground
+    return c !== undefined ? c : "#d6ccf5"
+  }
+  readonly property color accentTint: {
+    var c = Color.accent
+    return c !== undefined ? c : "#2ef2ff"
+  }
   readonly property real slotSize: Style.space(22)
   readonly property real thickness: Math.max(8, Math.round(root.barSize * 0.36))
   readonly property real pillLength: Math.round(root.slotSize * 0.78)
   readonly property real dotSize: Math.max(4, Math.round(root.thickness * 0.55))
   readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(1.5)
+
+  // Room past the widget's edges for the splash and the bike.
+  readonly property real spill: Style.space(10)
 
   readonly property var ids: root.workspaceIds()
   readonly property int shownIndex: {
@@ -265,7 +281,7 @@ BarWidget {
   function tint(index) {
     var n = root.ids.length
     var k = n > 1 ? index / (n - 1) : 0
-    var a = root.fg, b = Color.accent
+    var a = root.fg, b = root.accentTint
     return Qt.rgba(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k, 1)
   }
 
@@ -443,8 +459,14 @@ BarWidget {
     root.drops = next
   }
 
-  onShownIndexChanged: Qt.callLater(root.moveTo)
-  onIdsChanged: Qt.callLater(root.moveTo)
+  onShownIndexChanged: {
+    Qt.callLater(root.moveTo)
+    Qt.callLater(root.bikeSync)
+  }
+  onIdsChanged: {
+    Qt.callLater(root.moveTo)
+    Qt.callLater(root.bikeSync)
+  }
 
   function moveTo() {
     var index = root.shownIndex
@@ -479,8 +501,575 @@ BarWidget {
     }
   }
 
+  // ---------------------------------------------------------------- the bike
+  //
+  // A little red Akira bike lives on the dot of the workspace you are on. It
+  // pulls a wheelie and burns out on the back wheel, and when you change
+  // workspace it tears across the row to the new dot, digs its front wheel in
+  // and lays itself down. After a moment it gets back up.
+  //
+  // It is drawn in local pixels: the back wheel's contact point is the origin,
+  // the nose points along +x, and +y goes down. The whole thing is scaled to
+  // the bar, so it fits between the bar's edges at any size.
+
+  readonly property bool bikeOn: root.setting("bike", true)
+  readonly property color bikeRed: "#e21a2b"
+  readonly property color bikeRedLight: "#ff5a4a"
+  readonly property color bikeRedDark: "#8d0c1b"
+
+  readonly property real bikeUnit: root.barSize / 26
+  readonly property real bikeFrontX: 16.8
+  readonly property real bikeGround: root.thickness * 0.55 + 1
+
+  // off | rise | rest | ride | crash | down | fade
+  property string bikePhase: "off"
+  property real bikeT: 0
+  property real bikePhaseDur: 0
+  property real bikeU: 0
+  property real bikeFromU: 0
+  property real bikeToU: 0
+  property real bikeTilt: 0
+  property real bikeFromTilt: 0
+  property real bikeToTilt: 0
+  property real bikeAlpha: 0
+  property real bikeFromAlpha: 0
+  property real bikeToAlpha: 0
+  property real bikeScale: 1
+  property real bikeFromScale: 1
+  property real bikeToScale: 1
+  property int bikeDir: 1
+  property bool bikePivotFront: false
+  property real bikeSpin: 0
+  property real bikeRev: 0
+  property real bikeSway: 0
+  property real bikeClock: 0
+  property real bikePuffClock: 0
+  property var bikePuffs: []
+  property int bikeWorkspace: -1
+
+  // `omarchy agent look plugin --set previewBike=wheelie|ride|crash` draws a
+  // pose without a monitor or a running bar.
+  property string previewBike: ""
+
+  readonly property bool bikeAnimating: (root.bikePhase !== "off" && (root.bikePhase !== "rest" || root.bikeRev > 0.002))
+    || root.bikePuffs.length > 0
+
+  function bikeCross() {
+    return (root.vertical ? row.width : row.height) / 2 + root.spill
+  }
+
+  function bikeEnter(phase, duration) {
+    root.bikePhase = phase
+    root.bikeT = 0
+    root.bikeClock = 0
+    root.bikePuffClock = 0
+    root.bikePhaseDur = duration === undefined ? 0 : duration
+  }
+
+  function bikeFacing(index) {
+    // Face the middle of the row, so the bike stays inside the widget.
+    return index >= root.ids.length - 1 ? -1 : 1
+  }
+
+  function bikeSpawn(index) {
+    var u = root.centerOf(index)
+    if (u < 0) return
+    root.bikeU = u
+    root.bikeFromU = u
+    root.bikeToU = u
+    root.bikeDir = root.bikeFacing(index)
+    root.bikeTilt = 0
+    root.bikeFromTilt = 0
+    root.bikeToTilt = 18
+    root.bikeAlpha = 0
+    root.bikeFromAlpha = 0
+    root.bikeToAlpha = 1
+    root.bikeScale = 0.62
+    root.bikeFromScale = 0.62
+    root.bikeToScale = 1
+    root.bikePivotFront = false
+    root.bikeSpin = 0
+    root.bikeRev = 0
+    root.bikeSway = 0
+    root.bikePuffs = []
+    root.bikeEnter("rise", Style.duration(300))
+  }
+
+  function bikePlace(index) {
+    var u = root.centerOf(index)
+    if (u < 0) return
+    root.bikeU = u
+    root.bikeFromU = u
+    root.bikeToU = u
+    root.bikeDir = root.bikeFacing(index)
+    root.bikeTilt = 18
+    root.bikeAlpha = 1
+    root.bikeScale = 1
+    root.bikePivotFront = false
+    canvas.requestPaint()
+  }
+
+  function bikeSync() {
+    if (!root.bikeOn || Style.reduceMotion) {
+      root.bikePhase = "off"
+      canvas.requestPaint()
+      return
+    }
+    var index = root.shownIndex
+    if (index < 0) return
+    var id = root.activeWorkspaceId()
+
+    if (root.bikePhase === "off") {
+      root.bikeWorkspace = id
+      root.bikeSpawn(index)
+      return
+    }
+    if (id === root.bikeWorkspace) {
+      // The same workspace: only the row under the bike may have moved.
+      if (root.bikePhase === "rest") root.bikePlace(index)
+      return
+    }
+    root.bikeWorkspace = id
+    root.bikeGo(index)
+  }
+
+  function bikeGo(index) {
+    var u = root.centerOf(index)
+    if (u < 0) return
+    var dir = u >= root.bikeU ? 1 : -1
+    root.bikeDir = dir
+    root.bikeFromU = root.bikeU
+    // The nose reaches the dot, so the crash pivots on it.
+    root.bikeToU = u - dir * root.bikeFrontX
+    // If it is cut short mid-crash, pick itself up before it sets off again.
+    root.bikeFromTilt = Math.max(root.bikeTilt, 4)
+    root.bikeToTilt = 6
+    root.bikeFromAlpha = root.bikeAlpha
+    root.bikeToAlpha = 1
+    root.bikeFromScale = root.bikeScale
+    root.bikeToScale = 1
+    root.bikePivotFront = false
+    var distance = Math.abs(root.bikeToU - root.bikeFromU)
+    root.bikeEnter("ride", Style.duration(190 + Math.min(190, distance * 1.15)))
+  }
+
+  function bikePuff(strength, atFront) {
+    var dir = root.bikeDir
+    var u = root.bikeU + (atFront ? dir * root.bikeFrontX : 0)
+    var v = root.bikeCross() + root.bikeGround - 1
+    var next = root.bikePuffs.slice()
+    var count = Math.random() < 0.45 ? 2 : 1
+    for (var i = 0; i < count; i++) {
+      next.push({
+        kind: "smoke",
+        u: u - dir * (1 + Math.random() * 2.5),
+        v: v - Math.random() * 1.5,
+        vu: -dir * (5 + Math.random() * 16) * strength,
+        vv: -(3 + Math.random() * 8) * strength,
+        g: -3,
+        r: (1.1 + Math.random() * 1.4) * (0.7 + strength * 0.5),
+        life: 1,
+        decay: 0.45 + Math.random() * 0.4
+      })
+    }
+    root.bikePuffs = next
+  }
+
+  function bikeCrashBurst() {
+    var dir = root.bikeDir
+    var u = root.bikeU + dir * root.bikeFrontX
+    var v = root.bikeCross() + root.bikeGround
+    var next = root.bikePuffs.slice()
+    for (var i = 0; i < 9; i++) {
+      next.push({
+        kind: "spark",
+        u: u + (Math.random() - 0.5) * 3,
+        v: v - Math.random() * 2,
+        vu: -dir * (10 + Math.random() * 40),
+        vv: -(20 + Math.random() * 50),
+        g: 260,
+        life: 1,
+        decay: 0.25 + Math.random() * 0.2,
+        hot: Math.random() < 0.4
+      })
+    }
+    for (var j = 0; j < 5; j++) {
+      next.push({
+        kind: "smoke",
+        u: u - dir * (1 + Math.random() * 4),
+        v: v - Math.random() * 2,
+        vu: -dir * (4 + Math.random() * 10),
+        vv: -(6 + Math.random() * 12),
+        g: -2,
+        r: 1.6 + Math.random() * 1.6,
+        life: 1,
+        decay: 0.6 + Math.random() * 0.4
+      })
+    }
+    root.bikePuffs = next
+  }
+
+  function bikeStepPuffs(dt) {
+    if (root.bikePuffs.length === 0) return
+    var next = []
+    for (var i = 0; i < root.bikePuffs.length; i++) {
+      var p = root.bikePuffs[i]
+      p.u += p.vu * dt
+      p.v += p.vv * dt
+      p.vv += p.g * dt
+      p.vu *= Math.pow(0.25, dt)
+      p.vv *= Math.pow(0.7, dt)
+      p.life -= dt / p.decay
+      if (p.life > 0) next.push(p)
+    }
+    root.bikePuffs = next
+  }
+
+  function bikeTick(dt) {
+    if (root.bikePhase === "off" && root.bikePuffs.length === 0) return
+    root.bikeClock += dt
+    root.bikeStepPuffs(dt)
+
+    if (root.bikePhase === "off") return
+
+    if (root.bikePhase === "rest") {
+      if (root.bikeRev > 0.002) {
+        root.bikeRev = Math.max(0, root.bikeRev - dt / 0.85)
+        root.bikeSpin = (root.bikeSpin + (4 + root.bikeRev * 38) * dt) % (Math.PI * 2)
+        root.bikeSway = Math.sin(root.bikeClock * 2.6) * 2.6 * Math.min(1, root.bikeRev * 1.5)
+        root.bikeTilt = 18 + root.bikeSway
+        root.bikePuffClock += dt
+        if (root.bikePuffClock >= 0.1) {
+          root.bikePuffClock = 0
+          root.bikePuff(0.5 + root.bikeRev * 0.5, false)
+        }
+        if (root.bikeRev <= 0.002) {
+          root.bikeRev = 0
+          root.bikeSway = 0
+          root.bikeTilt = 18
+        }
+      }
+      return
+    }
+
+    root.bikeT = Math.min(1, root.bikeT + dt * 1000 / Math.max(1, root.bikePhaseDur))
+    var t = root.bikeT
+
+    if (root.bikePhase === "rise") {
+      var rise = root.easeOut(t)
+      root.bikeScale = root.bikeFromScale + (root.bikeToScale - root.bikeFromScale) * rise
+      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * rise
+      root.bikeAlpha = root.bikeFromAlpha + (root.bikeToAlpha - root.bikeFromAlpha) * Math.min(1, t * 2.4)
+      root.bikeSpin = (root.bikeSpin + (8 + 22 * rise) * dt) % (Math.PI * 2)
+      root.bikePuffClock += dt
+      if (t > 0.4 && root.bikePuffClock >= 0.1) {
+        root.bikePuffClock = 0
+        root.bikePuff(0.5, false)
+      }
+      if (t >= 1) {
+        root.bikeTilt = 18
+        root.bikeAlpha = 1
+        root.bikeScale = 1
+        root.bikeEnter("rest")
+        root.bikeRev = 0.85
+        root.bikeClock = 0
+      }
+    } else if (root.bikePhase === "ride") {
+      var glide = root.easeInOut(t)
+      root.bikeU = root.bikeFromU + (root.bikeToU - root.bikeFromU) * glide
+      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * root.smooth(0, 0.55, t)
+      root.bikeAlpha = root.bikeFromAlpha + (root.bikeToAlpha - root.bikeFromAlpha) * Math.min(1, t * 4)
+      root.bikeScale = root.bikeFromScale + (root.bikeToScale - root.bikeFromScale) * Math.min(1, t * 4)
+      root.bikeSpin = (root.bikeSpin + 52 * dt) % (Math.PI * 2)
+      root.bikePuffClock += dt
+      if (root.bikePuffClock >= 0.05) {
+        root.bikePuffClock = 0
+        root.bikePuff(0.55, false)
+      }
+      if (t >= 1) {
+        root.bikeU = root.bikeToU
+        root.bikePivotFront = true
+        root.bikeFromTilt = root.bikeTilt
+        root.bikeToTilt = -48
+        root.bikeEnter("crash", Style.duration(300))
+        root.bikeCrashBurst()
+      }
+    } else if (root.bikePhase === "crash") {
+      var fall = root.easeOut(t)
+      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * fall
+      if (t > 0.8) root.bikeTilt += Math.sin((t - 0.8) / 0.2 * Math.PI) * 3
+      if (t >= 1) root.bikeEnter("down", Style.duration(900))
+    } else if (root.bikePhase === "down") {
+      root.bikeTilt = -48 + Math.sin(root.bikeClock * 7) * 0.8 * Math.max(0, 1 - root.bikeClock * 2)
+      root.bikePuffClock += dt
+      if (root.bikePuffClock >= 0.55) {
+        root.bikePuffClock = 0
+        root.bikePuff(0.3, true)
+      }
+      if (t >= 1) root.bikeEnter("fade", Style.duration(200))
+    } else if (root.bikePhase === "fade") {
+      root.bikeAlpha = root.bikeFromAlpha * (1 - root.easeInOut(t))
+      if (t >= 1) {
+        root.bikePhase = "off"
+        root.bikeAlpha = 0
+        Qt.callLater(root.bikeSync)
+      }
+    }
+  }
+
+  function paintBike(ctx, cross) {
+    var preview = root.previewBike !== ""
+    if (!preview && (!root.bikeOn || root.bikePhase === "off" || root.bikeAlpha < 0.02)) return
+
+    var state
+    if (preview) {
+      var pu = root.centerOf(Math.floor(root.ids.length / 2))
+      if (pu < 0) pu = (root.vertical ? row.width : row.height) / 2
+      state = {
+        u: pu,
+        tilt: root.previewBike === "crash" ? -48 : (root.previewBike === "ride" ? 6 : 18),
+        alpha: 1,
+        dir: 1,
+        front: root.previewBike === "crash",
+        spin: 0.7,
+        scale: 1
+      }
+    } else {
+      state = {
+        u: root.bikeU,
+        tilt: root.bikeTilt,
+        alpha: root.bikeAlpha,
+        dir: root.bikeDir,
+        front: root.bikePivotFront,
+        spin: root.bikeSpin,
+        scale: root.bikeScale
+      }
+    }
+
+    var bs = root.bikeUnit * state.scale
+    var ground = cross + root.bikeGround
+    var x = root.spill + state.u
+
+    // Smoke and sparks behind the bike.
+    for (var i = 0; i < root.bikePuffs.length; i++) {
+      var p = root.bikePuffs[i]
+      var life = Math.max(0, p.life)
+      if (p.kind === "spark") {
+        ctx.globalAlpha = life * 0.9
+        ctx.fillStyle = p.hot ? "#ffd27a" : "#ff6a3d"
+        ctx.beginPath()
+        ctx.ellipse(root.spill + p.u - 0.6, p.v - 0.6, 1.2, 1.2)
+        ctx.fill()
+      } else {
+        var pr = p.r * (1.7 - life * 0.7)
+        var smoke = ctx.createRadialGradient(root.spill + p.u, p.v, 0, root.spill + p.u, p.v, pr)
+        smoke.addColorStop(0, Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.22 * life))
+        smoke.addColorStop(1, Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0))
+        ctx.globalAlpha = 1
+        ctx.fillStyle = smoke
+        ctx.beginPath()
+        ctx.ellipse(root.spill + p.u - pr, p.v - pr, pr * 2, pr * 2)
+        ctx.fill()
+      }
+    }
+    ctx.globalAlpha = 1
+
+    // A warm halo so the red reads against a dark bar.
+    var halo = ctx.createRadialGradient(x, ground - 4 * bs, 0, x, ground - 4 * bs, 10 * bs)
+    halo.addColorStop(0, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0.26 * state.alpha))
+    halo.addColorStop(1, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0))
+    ctx.fillStyle = halo
+    ctx.beginPath()
+    ctx.ellipse(x - 10 * bs, ground - 14 * bs, 20 * bs, 20 * bs)
+    ctx.fill()
+
+    // Speed streaks while it zooms.
+    if (!preview && root.bikePhase === "ride") {
+      var streak = Math.sin(root.bikeT * Math.PI)
+      ctx.strokeStyle = Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.22 * streak)
+      ctx.lineWidth = 0.8
+      for (var s = 0; s < 3; s++) {
+        var sy = ground - (2.5 + s * 2.6) * bs
+        ctx.beginPath()
+        ctx.moveTo(x - state.dir * (6 + s * 4) * bs, sy)
+        ctx.lineTo(x - state.dir * (13 + s * 5) * bs, sy)
+        ctx.stroke()
+      }
+    }
+
+    ctx.save()
+    ctx.globalAlpha = state.alpha
+    ctx.translate(x, ground)
+    ctx.scale(bs * state.dir, bs)
+    var pivot = state.front ? root.bikeFrontX : 0
+    ctx.translate(pivot, 0)
+    ctx.rotate(-state.tilt * Math.PI / 180)
+    ctx.translate(-pivot, 0)
+    root.drawBike(ctx, state.spin)
+    ctx.restore()
+    ctx.globalAlpha = 1
+  }
+
+  function drawBikeWheel(ctx, cx, cy, r, spin) {
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.fillStyle = "#0b0a12"
+    ctx.beginPath()
+    ctx.arc(0, 0, r, 0, Math.PI * 2)
+    ctx.fill()
+
+    ctx.strokeStyle = "#4a4260"
+    ctx.lineWidth = 0.5
+    ctx.beginPath()
+    ctx.arc(0, 0, r - 0.45, 0, Math.PI * 2)
+    ctx.stroke()
+
+    ctx.rotate(spin)
+    ctx.strokeStyle = "#a79cc4"
+    ctx.lineWidth = 0.45
+    for (var i = 0; i < 3; i++) {
+      var a = i * Math.PI * 2 / 3
+      ctx.beginPath()
+      ctx.moveTo(0, 0)
+      ctx.lineTo(Math.cos(a) * (r - 0.9), Math.sin(a) * (r - 0.9))
+      ctx.stroke()
+    }
+
+    ctx.fillStyle = root.bikeRed
+    ctx.beginPath()
+    ctx.arc(0, 0, 0.75, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  function drawBike(ctx, spin) {
+    root.drawBikeWheel(ctx, 0, -3.0, 3.0, spin)
+    root.drawBikeWheel(ctx, root.bikeFrontX, -2.7, 2.7, spin * 1.15)
+
+    // Swingarm and fork.
+    ctx.strokeStyle = "#241d33"
+    ctx.lineWidth = 1.1
+    ctx.lineCap = "round"
+    ctx.beginPath()
+    ctx.moveTo(0.2, -3.2)
+    ctx.lineTo(4.6, -5.0)
+    ctx.moveTo(root.bikeFrontX, -2.9)
+    ctx.lineTo(root.bikeFrontX - 1.7, -5.6)
+    ctx.stroke()
+
+    // Red fairing: pointed tail, seat hump, long low nose.
+    ctx.fillStyle = root.bikeRed
+    ctx.beginPath()
+    ctx.moveTo(-1.4, -5.0)
+    ctx.quadraticCurveTo(0.2, -7.0, 4.6, -8.7)
+    ctx.quadraticCurveTo(7.2, -9.4, 8.9, -8.1)
+    ctx.quadraticCurveTo(12.4, -7.2, 15.4, -6.6)
+    ctx.quadraticCurveTo(18.0, -6.1, 19.5, -4.9)
+    ctx.lineTo(19.9, -4.2)
+    ctx.quadraticCurveTo(17.2, -4.6, 14.0, -4.6)
+    ctx.quadraticCurveTo(9.4, -4.4, 6.0, -4.0)
+    ctx.quadraticCurveTo(2.0, -3.8, -0.6, -4.4)
+    ctx.closePath()
+    ctx.fill()
+
+    // Light along the tank.
+    ctx.strokeStyle = root.bikeRedLight
+    ctx.lineWidth = 0.55
+    ctx.beginPath()
+    ctx.moveTo(0.2, -6.4)
+    ctx.quadraticCurveTo(4.6, -8.2, 8.6, -7.8)
+    ctx.quadraticCurveTo(12.0, -7.0, 15.6, -6.2)
+    ctx.stroke()
+
+    // Dark underbelly.
+    ctx.fillStyle = root.bikeRedDark
+    ctx.beginPath()
+    ctx.moveTo(4.6, -4.3)
+    ctx.quadraticCurveTo(9.0, -4.8, 13.8, -4.9)
+    ctx.quadraticCurveTo(12.0, -3.6, 8.4, -3.5)
+    ctx.quadraticCurveTo(6.2, -3.6, 4.6, -4.3)
+    ctx.closePath()
+    ctx.fill()
+
+    // Seat.
+    ctx.fillStyle = "#191423"
+    ctx.beginPath()
+    ctx.moveTo(2.6, -8.3)
+    ctx.quadraticCurveTo(4.8, -9.2, 7.4, -8.8)
+    ctx.quadraticCurveTo(7.6, -8.0, 7.0, -7.6)
+    ctx.quadraticCurveTo(4.6, -7.9, 2.8, -7.4)
+    ctx.closePath()
+    ctx.fill()
+
+    // Windscreen.
+    ctx.fillStyle = "rgba(150,240,255,0.35)"
+    ctx.beginPath()
+    ctx.moveTo(14.4, -7.0)
+    ctx.quadraticCurveTo(16.6, -6.6, 17.8, -5.6)
+    ctx.lineTo(16.4, -5.9)
+    ctx.closePath()
+    ctx.fill()
+
+    // Headlight, with a little bloom.
+    var beam = ctx.createRadialGradient(19.4, -5.0, 0, 19.4, -5.0, 2.4)
+    beam.addColorStop(0, "rgba(220,250,255,0.55)")
+    beam.addColorStop(1, "rgba(220,250,255,0)")
+    ctx.fillStyle = beam
+    ctx.beginPath()
+    ctx.arc(19.4, -5.0, 2.4, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = "#eafcff"
+    ctx.beginPath()
+    ctx.arc(19.2, -5.0, 0.85, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Rider, hunched over the tank, with a rim light so the suit reads on a
+    // dark bar.
+    ctx.strokeStyle = "#6b5c94"
+    ctx.lineWidth = 2.7
+    ctx.beginPath()
+    ctx.moveTo(5.0, -8.6)
+    ctx.quadraticCurveTo(6.6, -10.6, 9.0, -10.8)
+    ctx.stroke()
+
+    ctx.strokeStyle = "#241d33"
+    ctx.lineWidth = 2.0
+    ctx.beginPath()
+    ctx.moveTo(5.0, -8.6)
+    ctx.quadraticCurveTo(6.6, -10.6, 9.0, -10.8)
+    ctx.stroke()
+
+    ctx.lineWidth = 1.2
+    ctx.beginPath()
+    ctx.moveTo(9.0, -10.6)
+    ctx.lineTo(13.2, -8.6)
+    ctx.stroke()
+
+    ctx.beginPath()
+    ctx.moveTo(5.2, -8.4)
+    ctx.lineTo(7.4, -6.6)
+    ctx.lineTo(6.6, -5.2)
+    ctx.stroke()
+
+    // Helmet and visor.
+    ctx.fillStyle = "#2e2542"
+    ctx.beginPath()
+    ctx.arc(9.9, -11.2, 1.5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = "#6b5c94"
+    ctx.lineWidth = 0.45
+    ctx.beginPath()
+    ctx.arc(9.9, -11.2, 1.5, Math.PI * 0.85, Math.PI * 1.75)
+    ctx.stroke()
+    ctx.strokeStyle = "#8af8ff"
+    ctx.lineWidth = 0.5
+    ctx.beginPath()
+    ctx.arc(9.9, -11.2, 1.05, -0.5, 0.7)
+    ctx.stroke()
+  }
+
   FrameAnimation {
-    running: flow.running || root.drops.length > 0
+    running: flow.running || root.drops.length > 0 || root.bikeAnimating
     onTriggered: {
       var dt = Math.min(0.05, frameTime)
       if (root.drops.length > 0) {
@@ -496,8 +1085,23 @@ BarWidget {
         }
         root.drops = next
       }
+      root.bikeTick(dt)
       canvas.requestPaint()
       if (splashWindow.visible) splashCanvas.requestPaint()
+    }
+  }
+
+  // Now and then the bike blips the throttle and smokes the back tyre again,
+  // so it is alive while you sit on the same workspace.
+  Timer {
+    id: bikeRevTimer
+    interval: 5200
+    repeat: true
+    running: root.bikePhase === "rest" && root.bikeOn && !Style.reduceMotion
+    onTriggered: {
+      root.bikeRev = 1
+      root.bikeClock = 0
+      root.bikePuffClock = 0
     }
   }
 
@@ -576,8 +1180,8 @@ BarWidget {
 
   Canvas {
     id: canvas
-    // Room past the widget's edges for the splash.
-    readonly property real spill: Style.space(10)
+    // Room past the widget's edges for the splash and the bike.
+    readonly property real spill: root.spill
     x: -spill
     y: -spill
     width: row.width + spill * 2
@@ -670,6 +1274,9 @@ BarWidget {
       ctx.beginPath()
       capsule(s.head, s.headLen, s.headThick)
       ctx.fill()
+
+      // The bike rides on the dot you are on.
+      root.paintBike(ctx, cross)
 
       // Splash
       for (var j = 0; j < root.drops.length; j++) {
