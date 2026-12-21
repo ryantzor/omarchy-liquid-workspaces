@@ -459,13 +459,18 @@ BarWidget {
     root.drops = next
   }
 
+  // The slots move as the row is laid out; the liquid and the bike both
+  // measure their places from where the dots ended up.
+  function rowMoved() {
+    root.moveTo()
+    root.bikeSync()
+  }
+
   onShownIndexChanged: {
-    Qt.callLater(root.moveTo)
-    Qt.callLater(root.bikeSync)
+    Qt.callLater(root.rowMoved)
   }
   onIdsChanged: {
-    Qt.callLater(root.moveTo)
-    Qt.callLater(root.bikeSync)
+    Qt.callLater(root.rowMoved)
   }
 
   function moveTo() {
@@ -1318,8 +1323,8 @@ BarWidget {
         width: root.vertical ? root.barSize : root.slotSize
         height: root.vertical ? root.slotSize : root.barSize
         onOccupiedChanged: canvas.requestPaint()
-        onXChanged: Qt.callLater(root.moveTo)
-        onYChanged: Qt.callLater(root.moveTo)
+        onXChanged: Qt.callLater(root.rowMoved)
+        onYChanged: Qt.callLater(root.rowMoved)
 
         MouseArea {
           anchors.fill: parent
