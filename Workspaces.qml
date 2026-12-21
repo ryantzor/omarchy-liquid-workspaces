@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Commons
 import qs.Ui
 
@@ -491,6 +492,85 @@ BarWidget {
         root.drops = next
       }
       canvas.requestPaint()
+      if (splashWindow.visible) splashCanvas.requestPaint()
+    }
+  }
+
+  // ---- splash past the bar
+  //
+  // The bar's surface is only as thick as the bar, so drops that leave it are
+  // drawn on a click-through layer along the same edge. The bar draws the part
+  // of a drop inside its strip and this layer the part outside, so it is
+  // seamless whichever surface the compositor stacks on top.
+
+  readonly property var barWindow: root.QsWindow.window
+  readonly property string edge: root.bar && root.bar.position ? root.bar.position : (root.vertical ? "left" : "top")
+  readonly property real splashReach: 240
+
+  PanelWindow {
+    id: splashWindow
+    screen: root.barWindow ? root.barWindow.screen : null
+    visible: !!root.barWindow && !root.underFullscreen && !(root.bar && root.bar.barHidden)
+      && (flow.running || root.drops.length > 0)
+    color: "transparent"
+    surfaceFormat.opaque: false
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.namespace: "omarchy-workspaces-splash"
+    WlrLayershell.layer: WlrLayer.Top
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    mask: Region {}
+
+    anchors {
+      top: root.edge === "top" || root.vertical
+      bottom: root.edge === "bottom" || root.vertical
+      left: root.edge === "left" || !root.vertical
+      right: root.edge === "right" || !root.vertical
+    }
+    implicitWidth: root.vertical ? (root.barWindow ? root.barWindow.width : root.barSize) + root.splashReach : 0
+    implicitHeight: root.vertical ? 0 : (root.barWindow ? root.barWindow.height : root.barSize) + root.splashReach
+
+    Canvas {
+      id: splashCanvas
+      anchors.fill: parent
+      renderStrategy: Canvas.Cooperative
+
+      onPaint: {
+        var ctx = getContext("2d")
+        ctx.reset()
+        ctx.clearRect(0, 0, width, height)
+        if (root.drops.length === 0 || !root.barWindow) return
+
+        // Only outside the bar's strip; the bar draws inside it.
+        var bw = root.barWindow.width, bh = root.barWindow.height
+        ctx.beginPath()
+        if (root.edge === "bottom") ctx.rect(0, 0, width, height - bh)
+        else if (root.edge === "left") ctx.rect(bw, 0, width - bw, height)
+        else if (root.edge === "right") ctx.rect(0, 0, width - bw, height)
+        else ctx.rect(0, bh, width, height - bh)
+        ctx.clip()
+
+        // Line up with the widget's canvas, as it sits in the bar's surface.
+        var o = canvas.mapToItem(null, 0, 0)
+        var ox = o.x + (root.edge === "right" ? width - bw : 0)
+        var oy = o.y + (root.edge === "bottom" ? height - bh : 0)
+        ctx.translate(ox, oy)
+        var spill = canvas.spill
+        var cross = (root.vertical ? row.width : row.height) / 2 + spill
+        if (root.vertical) {
+          ctx.translate(canvas.width, 0)
+          ctx.rotate(Math.PI / 2)
+        }
+
+        var s = root.shape(root.t)
+        ctx.fillStyle = s.color
+        for (var j = 0; j < root.drops.length; j++) {
+          var p = root.drops[j]
+          ctx.globalAlpha = Math.max(0, p.life)
+          ctx.beginPath()
+          ctx.ellipse(spill + p.u - p.r, cross + p.v - p.r, p.r * 2, p.r * 2)
+          ctx.fill()
+        }
+      }
     }
   }
 
