@@ -509,9 +509,9 @@ BarWidget {
   // ---------------------------------------------------------------- the bike
   //
   // A little red Akira bike lives on the dot of the workspace you are on. It
-  // pulls a wheelie and burns out on the back wheel, and when you change
-  // workspace it tears across the row to the new dot, digs its front wheel in
-  // and lays itself down. After a moment it gets back up.
+  // sits level on the ground, pulls a wheelie and burns out right before it
+  // tears across the row to the new dot, then settles level on the ground
+  // again.
   //
   // It is drawn in local pixels: the back wheel's contact point is the origin,
   // the nose points along +x, and +y goes down. The whole thing is scaled to
@@ -528,7 +528,7 @@ BarWidget {
   readonly property real bikeMid: 9.25
   readonly property real bikeGround: root.thickness * 0.55 + 1
 
-  // off | rise | rest | ride | crash | down | fade
+  // off | rise | rest | wheelie | ride | arrive
   property string bikePhase: "off"
   property real bikeT: 0
   property real bikePhaseDur: 0
@@ -545,19 +545,14 @@ BarWidget {
   property real bikeFromScale: 1
   property real bikeToScale: 1
   property int bikeDir: 1
-  // 1 is upright; ~0.5 is lying on its side on the ground.
-  property real bikeSquash: 1
-  property real bikeFromSquash: 1
-  property real bikeToSquash: 1
   property real bikeSpin: 0
   property real bikeRev: 0
-  property real bikeSway: 0
   property real bikeClock: 0
   property real bikePuffClock: 0
   property var bikePuffs: []
   property int bikeWorkspace: -1
 
-  // `omarchy agent look plugin --set previewBike=wheelie|ride|crash` draws a
+  // `omarchy agent look plugin --set previewBike=wheelie|ride|arrive` draws a
   // pose without a monitor or a running bar.
   property string previewBike: ""
 
@@ -584,25 +579,22 @@ BarWidget {
   function bikeSpawn(index) {
     var u = root.centerOf(index)
     if (u < 0) return
-    root.bikeU = u
-    root.bikeFromU = u
-    root.bikeToU = u
-    root.bikeDir = root.bikeFacing(index)
+    var dir = root.bikeFacing(index)
+    root.bikeU = u - dir * root.bikeMid
+    root.bikeFromU = root.bikeU
+    root.bikeToU = root.bikeU
+    root.bikeDir = dir
     root.bikeTilt = 0
     root.bikeFromTilt = 0
-    root.bikeToTilt = 18
+    root.bikeToTilt = 0
     root.bikeAlpha = 0
     root.bikeFromAlpha = 0
     root.bikeToAlpha = 1
     root.bikeScale = 0.62
     root.bikeFromScale = 0.62
     root.bikeToScale = 1
-    root.bikeSquash = 1
-    root.bikeFromSquash = 1
-    root.bikeToSquash = 1
     root.bikeSpin = 0
     root.bikeRev = 0
-    root.bikeSway = 0
     root.bikePuffs = []
     root.bikeEnter("rise", Style.duration(300))
   }
@@ -610,14 +602,14 @@ BarWidget {
   function bikePlace(index) {
     var u = root.centerOf(index)
     if (u < 0) return
-    root.bikeU = u
-    root.bikeFromU = u
-    root.bikeToU = u
-    root.bikeDir = root.bikeFacing(index)
-    root.bikeTilt = 18
+    var dir = root.bikeFacing(index)
+    root.bikeU = u - dir * root.bikeMid
+    root.bikeFromU = root.bikeU
+    root.bikeToU = root.bikeU
+    root.bikeDir = dir
+    root.bikeTilt = 0
     root.bikeAlpha = 1
     root.bikeScale = 1
-    root.bikeSquash = 1
     canvas.requestPaint()
   }
 
@@ -651,19 +643,16 @@ BarWidget {
     var dir = u >= root.bikeU ? 1 : -1
     root.bikeDir = dir
     root.bikeFromU = root.bikeU
-    // The nose reaches the dot, then it slides on and lies across it.
-    root.bikeToU = u - dir * root.bikeFrontX
-    // If it is cut short mid-crash, pick itself up before it sets off again.
-    root.bikeFromTilt = Math.max(root.bikeTilt, 4)
-    root.bikeToTilt = 6
+    // Pop a wheelie on the spot, then the front tyre comes down and it rides
+    // centred on the new dot, level on the ground.
+    root.bikeToU = u - dir * root.bikeMid
+    root.bikeFromTilt = root.bikeTilt
+    root.bikeToTilt = 20
     root.bikeFromAlpha = root.bikeAlpha
     root.bikeToAlpha = 1
     root.bikeFromScale = root.bikeScale
     root.bikeToScale = 1
-    root.bikeFromSquash = root.bikeSquash
-    root.bikeToSquash = 1
-    var distance = Math.abs(root.bikeToU - root.bikeFromU)
-    root.bikeEnter("ride", Style.duration(190 + Math.min(190, distance * 1.15)))
+    root.bikeEnter("wheelie", Style.duration(420))
   }
 
   function bikePuff(strength, atFront) {
@@ -683,41 +672,6 @@ BarWidget {
         r: (1.1 + Math.random() * 1.4) * (0.7 + strength * 0.5),
         life: 1,
         decay: 0.45 + Math.random() * 0.4
-      })
-    }
-    root.bikePuffs = next
-  }
-
-  function bikeCrashBurst() {
-    var dir = root.bikeDir
-    // At the moment it goes over, the middle of the bike is over the dot.
-    var u = root.bikeU + dir * root.bikeMid
-    var v = root.bikeCross() + root.bikeGround
-    var next = root.bikePuffs.slice()
-    for (var i = 0; i < 10; i++) {
-      next.push({
-        kind: "spark",
-        u: u + (Math.random() - 0.5) * 12,
-        v: v - Math.random() * 2,
-        vu: -dir * (10 + Math.random() * 40),
-        vv: -(20 + Math.random() * 50),
-        g: 260,
-        life: 1,
-        decay: 0.25 + Math.random() * 0.2,
-        hot: Math.random() < 0.4
-      })
-    }
-    for (var j = 0; j < 6; j++) {
-      next.push({
-        kind: "smoke",
-        u: u + (Math.random() - 0.5) * 14,
-        v: v - Math.random() * 2,
-        vu: -dir * (4 + Math.random() * 10),
-        vv: -(6 + Math.random() * 12),
-        g: -2,
-        r: 1.6 + Math.random() * 1.6,
-        life: 1,
-        decay: 0.6 + Math.random() * 0.4
       })
     }
     root.bikePuffs = next
@@ -750,8 +704,8 @@ BarWidget {
       if (root.bikeRev > 0.002) {
         root.bikeRev = Math.max(0, root.bikeRev - dt / 0.85)
         root.bikeSpin = (root.bikeSpin + (4 + root.bikeRev * 38) * dt) % (Math.PI * 2)
-        root.bikeSway = Math.sin(root.bikeClock * 2.6) * 2.6 * Math.min(1, root.bikeRev * 1.5)
-        root.bikeTilt = 18 + root.bikeSway
+        // Idle burnout: the bike stays level and just shudders a little.
+        root.bikeTilt = Math.sin(root.bikeClock * 30) * 0.7 * Math.min(1, root.bikeRev * 1.5)
         root.bikePuffClock += dt
         if (root.bikePuffClock >= 0.1) {
           root.bikePuffClock = 0
@@ -759,8 +713,7 @@ BarWidget {
         }
         if (root.bikeRev <= 0.002) {
           root.bikeRev = 0
-          root.bikeSway = 0
-          root.bikeTilt = 18
+          root.bikeTilt = 0
         }
       }
       return
@@ -772,7 +725,7 @@ BarWidget {
     if (root.bikePhase === "rise") {
       var rise = root.easeOut(t)
       root.bikeScale = root.bikeFromScale + (root.bikeToScale - root.bikeFromScale) * rise
-      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * rise
+      root.bikeTilt = 0
       root.bikeAlpha = root.bikeFromAlpha + (root.bikeToAlpha - root.bikeFromAlpha) * Math.min(1, t * 2.4)
       root.bikeSpin = (root.bikeSpin + (8 + 22 * rise) * dt) % (Math.PI * 2)
       root.bikePuffClock += dt
@@ -781,21 +734,33 @@ BarWidget {
         root.bikePuff(0.5, false)
       }
       if (t >= 1) {
-        root.bikeTilt = 18
+        root.bikeTilt = 0
         root.bikeAlpha = 1
         root.bikeScale = 1
-        root.bikeSquash = 1
         root.bikeEnter("rest")
-        root.bikeRev = 0.85
-        root.bikeClock = 0
+      }
+    } else if (root.bikePhase === "wheelie") {
+      var pop = root.easeOut(t)
+      root.bikeU = root.bikeFromU
+      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * pop
+      root.bikeAlpha = root.bikeFromAlpha + (root.bikeToAlpha - root.bikeFromAlpha) * Math.min(1, t * 4)
+      root.bikeScale = root.bikeFromScale + (root.bikeToScale - root.bikeFromScale) * Math.min(1, t * 4)
+      root.bikeSpin = (root.bikeSpin + (24 + 42 * pop) * dt) % (Math.PI * 2)
+      root.bikePuffClock += dt
+      if (root.bikePuffClock >= 0.05) {
+        root.bikePuffClock = 0
+        root.bikePuff(0.85, false)
+      }
+      if (t >= 1) {
+        var distance = Math.abs(root.bikeToU - root.bikeFromU)
+        root.bikeFromTilt = root.bikeTilt
+        root.bikeToTilt = 4
+        root.bikeEnter("ride", Style.duration(190 + Math.min(190, distance * 1.15)))
       }
     } else if (root.bikePhase === "ride") {
       var glide = root.easeInOut(t)
       root.bikeU = root.bikeFromU + (root.bikeToU - root.bikeFromU) * glide
-      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * root.smooth(0, 0.55, t)
-      root.bikeAlpha = root.bikeFromAlpha + (root.bikeToAlpha - root.bikeFromAlpha) * Math.min(1, t * 4)
-      root.bikeScale = root.bikeFromScale + (root.bikeToScale - root.bikeFromScale) * Math.min(1, t * 4)
-      root.bikeSquash = root.bikeFromSquash + (root.bikeToSquash - root.bikeFromSquash) * Math.min(1, t * 4)
+      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * root.smooth(0, 0.6, t)
       root.bikeSpin = (root.bikeSpin + 52 * dt) % (Math.PI * 2)
       root.bikePuffClock += dt
       if (root.bikePuffClock >= 0.05) {
@@ -803,44 +768,20 @@ BarWidget {
         root.bikePuff(0.55, false)
       }
       if (t >= 1) {
-        // Arrived: it slides the rest of the way in and tips over onto its side,
-        // ending flat across the dot.
-        root.bikeFromU = root.bikeToU
-        root.bikeToU = root.bikeToU + root.bikeDir * (root.bikeFrontX - root.bikeMid)
+        // Touch down level on the new dot.
+        root.bikeU = root.bikeToU
         root.bikeFromTilt = root.bikeTilt
-        root.bikeToTilt = -11
-        root.bikeFromSquash = root.bikeSquash
-        root.bikeToSquash = 0.5
-        root.bikeEnter("crash", Style.duration(260))
-        root.bikeCrashBurst()
+        root.bikeToTilt = 0
+        root.bikeEnter("arrive", Style.duration(200))
       }
-    } else if (root.bikePhase === "crash") {
-      var fall = root.easeOut(t)
-      root.bikeU = root.bikeFromU + (root.bikeToU - root.bikeFromU) * fall
-      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * fall
-      root.bikeSquash = root.bikeFromSquash + (root.bikeToSquash - root.bikeFromSquash) * fall
-      if (t > 0.75) {
-        var settle = Math.sin((t - 0.75) / 0.25 * Math.PI)
-        root.bikeTilt += settle * 2.5
-        root.bikeSquash += settle * 0.03
-      }
-      if (t >= 1) root.bikeEnter("down", Style.duration(900))
-    } else if (root.bikePhase === "down") {
-      var wobble = Math.sin(root.bikeClock * 8) * Math.max(0, 1 - root.bikeClock * 2.5)
-      root.bikeTilt = -11 + wobble * 1.4
-      root.bikeSquash = 0.5 + wobble * 0.02
-      root.bikePuffClock += dt
-      if (root.bikePuffClock >= 0.55) {
-        root.bikePuffClock = 0
-        root.bikePuff(0.3, false)
-      }
-      if (t >= 1) root.bikeEnter("fade", Style.duration(200))
-    } else if (root.bikePhase === "fade") {
-      root.bikeAlpha = root.bikeFromAlpha * (1 - root.easeInOut(t))
+    } else if (root.bikePhase === "arrive") {
+      var settle = root.easeOut(t)
+      root.bikeU = root.bikeToU
+      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * settle
       if (t >= 1) {
-        root.bikePhase = "off"
-        root.bikeAlpha = 0
-        Qt.callLater(root.bikeSync)
+        root.bikeTilt = 0
+        root.bikeSpin = 0
+        root.bikeEnter("rest")
       }
     }
   }
@@ -853,12 +794,10 @@ BarWidget {
     if (preview) {
       var pu = root.centerOf(Math.floor(root.ids.length / 2))
       if (pu < 0) pu = (root.vertical ? row.width : row.height) / 2
-      var flat = root.previewBike === "crash"
+      var pose = root.previewBike
       state = {
-        // Lying down, the bike rests centred on the dot.
-        u: pu - (flat ? root.bikeMid : 0),
-        tilt: flat ? -11 : (root.previewBike === "ride" ? 6 : 18),
-        squash: flat ? 0.5 : 1,
+        u: pu - root.bikeMid,
+        tilt: pose === "wheelie" ? 20 : (pose === "ride" ? 6 : 0),
         alpha: 1,
         dir: 1,
         spin: 0.7,
@@ -868,7 +807,6 @@ BarWidget {
       state = {
         u: root.bikeU,
         tilt: root.bikeTilt,
-        squash: root.bikeSquash,
         alpha: root.bikeAlpha,
         dir: root.bikeDir,
         spin: root.bikeSpin,
@@ -906,7 +844,7 @@ BarWidget {
 
     // A warm halo so the red reads against a dark bar.
     var centre = x + state.dir * root.bikeMid * bs
-    var haloY = ground - 4 * bs * state.squash
+    var haloY = ground - 4 * bs
     var halo = ctx.createRadialGradient(centre, haloY, 0, centre, haloY, 10 * bs)
     halo.addColorStop(0, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0.26 * state.alpha))
     halo.addColorStop(1, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0))
@@ -932,7 +870,7 @@ BarWidget {
     ctx.save()
     ctx.globalAlpha = state.alpha
     ctx.translate(x, ground)
-    ctx.scale(bs * state.dir, bs * state.squash)
+    ctx.scale(bs * state.dir, bs)
     ctx.rotate(-state.tilt * Math.PI / 180)
     root.drawBike(ctx, state.spin)
     ctx.restore()
