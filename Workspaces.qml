@@ -524,6 +524,8 @@ BarWidget {
 
   readonly property real bikeUnit: root.barSize / 26
   readonly property real bikeFrontX: 16.8
+  // Middle of the bike along its length, so it can lie centred on a dot.
+  readonly property real bikeMid: 9.25
   readonly property real bikeGround: root.thickness * 0.55 + 1
 
   // off | rise | rest | ride | crash | down | fade
@@ -543,7 +545,10 @@ BarWidget {
   property real bikeFromScale: 1
   property real bikeToScale: 1
   property int bikeDir: 1
-  property bool bikePivotFront: false
+  // 1 is upright; ~0.5 is lying on its side on the ground.
+  property real bikeSquash: 1
+  property real bikeFromSquash: 1
+  property real bikeToSquash: 1
   property real bikeSpin: 0
   property real bikeRev: 0
   property real bikeSway: 0
@@ -592,7 +597,9 @@ BarWidget {
     root.bikeScale = 0.62
     root.bikeFromScale = 0.62
     root.bikeToScale = 1
-    root.bikePivotFront = false
+    root.bikeSquash = 1
+    root.bikeFromSquash = 1
+    root.bikeToSquash = 1
     root.bikeSpin = 0
     root.bikeRev = 0
     root.bikeSway = 0
@@ -610,7 +617,7 @@ BarWidget {
     root.bikeTilt = 18
     root.bikeAlpha = 1
     root.bikeScale = 1
-    root.bikePivotFront = false
+    root.bikeSquash = 1
     canvas.requestPaint()
   }
 
@@ -644,7 +651,7 @@ BarWidget {
     var dir = u >= root.bikeU ? 1 : -1
     root.bikeDir = dir
     root.bikeFromU = root.bikeU
-    // The nose reaches the dot, so the crash pivots on it.
+    // The nose reaches the dot, then it slides on and lies across it.
     root.bikeToU = u - dir * root.bikeFrontX
     // If it is cut short mid-crash, pick itself up before it sets off again.
     root.bikeFromTilt = Math.max(root.bikeTilt, 4)
@@ -653,7 +660,8 @@ BarWidget {
     root.bikeToAlpha = 1
     root.bikeFromScale = root.bikeScale
     root.bikeToScale = 1
-    root.bikePivotFront = false
+    root.bikeFromSquash = root.bikeSquash
+    root.bikeToSquash = 1
     var distance = Math.abs(root.bikeToU - root.bikeFromU)
     root.bikeEnter("ride", Style.duration(190 + Math.min(190, distance * 1.15)))
   }
@@ -682,13 +690,14 @@ BarWidget {
 
   function bikeCrashBurst() {
     var dir = root.bikeDir
-    var u = root.bikeU + dir * root.bikeFrontX
+    // At the moment it goes over, the middle of the bike is over the dot.
+    var u = root.bikeU + dir * root.bikeMid
     var v = root.bikeCross() + root.bikeGround
     var next = root.bikePuffs.slice()
-    for (var i = 0; i < 9; i++) {
+    for (var i = 0; i < 10; i++) {
       next.push({
         kind: "spark",
-        u: u + (Math.random() - 0.5) * 3,
+        u: u + (Math.random() - 0.5) * 12,
         v: v - Math.random() * 2,
         vu: -dir * (10 + Math.random() * 40),
         vv: -(20 + Math.random() * 50),
@@ -698,10 +707,10 @@ BarWidget {
         hot: Math.random() < 0.4
       })
     }
-    for (var j = 0; j < 5; j++) {
+    for (var j = 0; j < 6; j++) {
       next.push({
         kind: "smoke",
-        u: u - dir * (1 + Math.random() * 4),
+        u: u + (Math.random() - 0.5) * 14,
         v: v - Math.random() * 2,
         vu: -dir * (4 + Math.random() * 10),
         vv: -(6 + Math.random() * 12),
@@ -775,6 +784,7 @@ BarWidget {
         root.bikeTilt = 18
         root.bikeAlpha = 1
         root.bikeScale = 1
+        root.bikeSquash = 1
         root.bikeEnter("rest")
         root.bikeRev = 0.85
         root.bikeClock = 0
@@ -785,6 +795,7 @@ BarWidget {
       root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * root.smooth(0, 0.55, t)
       root.bikeAlpha = root.bikeFromAlpha + (root.bikeToAlpha - root.bikeFromAlpha) * Math.min(1, t * 4)
       root.bikeScale = root.bikeFromScale + (root.bikeToScale - root.bikeFromScale) * Math.min(1, t * 4)
+      root.bikeSquash = root.bikeFromSquash + (root.bikeToSquash - root.bikeFromSquash) * Math.min(1, t * 4)
       root.bikeSpin = (root.bikeSpin + 52 * dt) % (Math.PI * 2)
       root.bikePuffClock += dt
       if (root.bikePuffClock >= 0.05) {
@@ -792,24 +803,36 @@ BarWidget {
         root.bikePuff(0.55, false)
       }
       if (t >= 1) {
-        root.bikeU = root.bikeToU
-        root.bikePivotFront = true
+        // Arrived: it slides the rest of the way in and tips over onto its side,
+        // ending flat across the dot.
+        root.bikeFromU = root.bikeToU
+        root.bikeToU = root.bikeToU + root.bikeDir * (root.bikeFrontX - root.bikeMid)
         root.bikeFromTilt = root.bikeTilt
-        root.bikeToTilt = -48
-        root.bikeEnter("crash", Style.duration(300))
+        root.bikeToTilt = -11
+        root.bikeFromSquash = root.bikeSquash
+        root.bikeToSquash = 0.5
+        root.bikeEnter("crash", Style.duration(260))
         root.bikeCrashBurst()
       }
     } else if (root.bikePhase === "crash") {
       var fall = root.easeOut(t)
+      root.bikeU = root.bikeFromU + (root.bikeToU - root.bikeFromU) * fall
       root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * fall
-      if (t > 0.8) root.bikeTilt += Math.sin((t - 0.8) / 0.2 * Math.PI) * 3
+      root.bikeSquash = root.bikeFromSquash + (root.bikeToSquash - root.bikeFromSquash) * fall
+      if (t > 0.75) {
+        var settle = Math.sin((t - 0.75) / 0.25 * Math.PI)
+        root.bikeTilt += settle * 2.5
+        root.bikeSquash += settle * 0.03
+      }
       if (t >= 1) root.bikeEnter("down", Style.duration(900))
     } else if (root.bikePhase === "down") {
-      root.bikeTilt = -48 + Math.sin(root.bikeClock * 7) * 0.8 * Math.max(0, 1 - root.bikeClock * 2)
+      var wobble = Math.sin(root.bikeClock * 8) * Math.max(0, 1 - root.bikeClock * 2.5)
+      root.bikeTilt = -11 + wobble * 1.4
+      root.bikeSquash = 0.5 + wobble * 0.02
       root.bikePuffClock += dt
       if (root.bikePuffClock >= 0.55) {
         root.bikePuffClock = 0
-        root.bikePuff(0.3, true)
+        root.bikePuff(0.3, false)
       }
       if (t >= 1) root.bikeEnter("fade", Style.duration(200))
     } else if (root.bikePhase === "fade") {
@@ -830,12 +853,14 @@ BarWidget {
     if (preview) {
       var pu = root.centerOf(Math.floor(root.ids.length / 2))
       if (pu < 0) pu = (root.vertical ? row.width : row.height) / 2
+      var flat = root.previewBike === "crash"
       state = {
-        u: pu,
-        tilt: root.previewBike === "crash" ? -48 : (root.previewBike === "ride" ? 6 : 18),
+        // Lying down, the bike rests centred on the dot.
+        u: pu - (flat ? root.bikeMid : 0),
+        tilt: flat ? -11 : (root.previewBike === "ride" ? 6 : 18),
+        squash: flat ? 0.5 : 1,
         alpha: 1,
         dir: 1,
-        front: root.previewBike === "crash",
         spin: 0.7,
         scale: 1
       }
@@ -843,9 +868,9 @@ BarWidget {
       state = {
         u: root.bikeU,
         tilt: root.bikeTilt,
+        squash: root.bikeSquash,
         alpha: root.bikeAlpha,
         dir: root.bikeDir,
-        front: root.bikePivotFront,
         spin: root.bikeSpin,
         scale: root.bikeScale
       }
@@ -880,12 +905,14 @@ BarWidget {
     ctx.globalAlpha = 1
 
     // A warm halo so the red reads against a dark bar.
-    var halo = ctx.createRadialGradient(x, ground - 4 * bs, 0, x, ground - 4 * bs, 10 * bs)
+    var centre = x + state.dir * root.bikeMid * bs
+    var haloY = ground - 4 * bs * state.squash
+    var halo = ctx.createRadialGradient(centre, haloY, 0, centre, haloY, 10 * bs)
     halo.addColorStop(0, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0.26 * state.alpha))
     halo.addColorStop(1, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0))
     ctx.fillStyle = halo
     ctx.beginPath()
-    ctx.ellipse(x - 10 * bs, ground - 14 * bs, 20 * bs, 20 * bs)
+    ctx.ellipse(centre - 10 * bs, haloY - 10 * bs, 20 * bs, 20 * bs)
     ctx.fill()
 
     // Speed streaks while it zooms.
@@ -905,11 +932,8 @@ BarWidget {
     ctx.save()
     ctx.globalAlpha = state.alpha
     ctx.translate(x, ground)
-    ctx.scale(bs * state.dir, bs)
-    var pivot = state.front ? root.bikeFrontX : 0
-    ctx.translate(pivot, 0)
+    ctx.scale(bs * state.dir, bs * state.squash)
     ctx.rotate(-state.tilt * Math.PI / 180)
-    ctx.translate(-pivot, 0)
     root.drawBike(ctx, state.spin)
     ctx.restore()
     ctx.globalAlpha = 1
