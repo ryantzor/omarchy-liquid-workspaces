@@ -425,7 +425,7 @@ BarWidget {
 
   function splash(at, dir) {
     var next = root.drops.slice()
-    var count = 28 + Math.floor(Math.random() * 12)
+    var count = 14 + Math.floor(Math.random() * 6)
     for (var i = 0; i < count; i++) {
       // A few heavy blobs, the rest a spray of fine droplets.
       var big = Math.random() < 0.2
@@ -433,10 +433,10 @@ BarWidget {
       next.push({
         u: at + (Math.random() - 0.5) * root.pillLength * 0.8,
         v: (Math.random() - 0.5) * root.thickness * 0.5,
-        vu: (Math.random() * 260 + 30) * speed * dir * (Math.random() < 0.35 ? -1 : 1),
-        vv: (Math.random() < 0.3 ? -1 : 1) * (Math.random() * 320 + 80) * speed,
+        vu: (Math.random() * 130 + 15) * speed * dir * (Math.random() < 0.35 ? -1 : 1),
+        vv: (Math.random() < 0.3 ? -1 : 1) * (Math.random() * 160 + 40) * speed,
         r: big ? Math.random() * 2.5 + 3 : Math.random() * 1.8 + 1,
-        decay: 1.2 + Math.random() * 0.8,
+        decay: 0.48 + Math.random() * 0.32,
         life: 1
       })
     }
