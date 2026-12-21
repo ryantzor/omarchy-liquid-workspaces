@@ -245,7 +245,7 @@ BarWidget {
   // Each workspace is a dot. The shown one is a pill of liquid: switching
   // shoots a droplet at the new workspace on a thin neck, the rest of the
   // pill drains along the neck into it, and it lands with a wobble and a
-  // little splash.
+  // splash that rains down over the desktop.
 
   readonly property color fg: root.bar && root.bar.barForeground !== undefined ? root.bar.barForeground : Color.foreground
   readonly property real slotSize: Style.space(22)
@@ -425,14 +425,18 @@ BarWidget {
 
   function splash(at, dir) {
     var next = root.drops.slice()
-    var count = 4 + Math.floor(Math.random() * 3)
+    var count = 28 + Math.floor(Math.random() * 12)
     for (var i = 0; i < count; i++) {
+      // A few heavy blobs, the rest a spray of fine droplets.
+      var big = Math.random() < 0.2
+      var speed = big ? 0.6 + Math.random() * 0.4 : 0.4 + Math.random() * 0.9
       next.push({
-        u: at + (Math.random() - 0.5) * root.pillLength * 0.6,
-        v: (Math.random() - 0.5) * root.thickness * 0.4,
-        vu: (Math.random() * 50 + 10) * dir * (Math.random() < 0.3 ? -1 : 1),
-        vv: (Math.random() < 0.5 ? -1 : 1) * (Math.random() * 40 + 30),
-        r: Math.random() * 1.3 + 1,
+        u: at + (Math.random() - 0.5) * root.pillLength * 0.8,
+        v: (Math.random() - 0.5) * root.thickness * 0.5,
+        vu: (Math.random() * 260 + 30) * speed * dir * (Math.random() < 0.35 ? -1 : 1),
+        vv: (Math.random() < 0.3 ? -1 : 1) * (Math.random() * 320 + 80) * speed,
+        r: big ? Math.random() * 2.5 + 3 : Math.random() * 1.8 + 1,
+        decay: 1.2 + Math.random() * 0.8,
         life: 1
       })
     }
@@ -485,8 +489,9 @@ BarWidget {
           var p = root.drops[i]
           p.u += p.vu * dt
           p.v += p.vv * dt
-          p.vv += 260 * dt * (p.vv < 0 ? 1 : 0.6)
-          p.life -= dt / 0.55
+          p.vv += 520 * dt
+          p.vu *= Math.pow(0.6, dt)
+          p.life -= dt / p.decay
           if (p.life > 0) next.push(p)
         }
         root.drops = next
@@ -499,13 +504,12 @@ BarWidget {
   // ---- splash past the bar
   //
   // The bar's surface is only as thick as the bar, so drops that leave it are
-  // drawn on a click-through layer along the same edge. The bar draws the part
+  // drawn on a click-through layer over the whole screen. The bar draws the part
   // of a drop inside its strip and this layer the part outside, so it is
   // seamless whichever surface the compositor stacks on top.
 
   readonly property var barWindow: root.QsWindow.window
   readonly property string edge: root.bar && root.bar.position ? root.bar.position : (root.vertical ? "left" : "top")
-  readonly property real splashReach: 240
 
   PanelWindow {
     id: splashWindow
@@ -520,14 +524,7 @@ BarWidget {
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     mask: Region {}
 
-    anchors {
-      top: root.edge === "top" || root.vertical
-      bottom: root.edge === "bottom" || root.vertical
-      left: root.edge === "left" || !root.vertical
-      right: root.edge === "right" || !root.vertical
-    }
-    implicitWidth: root.vertical ? (root.barWindow ? root.barWindow.width : root.barSize) + root.splashReach : 0
-    implicitHeight: root.vertical ? 0 : (root.barWindow ? root.barWindow.height : root.barSize) + root.splashReach
+    anchors { top: true; bottom: true; left: true; right: true }
 
     Canvas {
       id: splashCanvas
