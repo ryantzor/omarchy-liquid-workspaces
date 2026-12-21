@@ -4,7 +4,7 @@
   "name": "Liquid Workspaces",
   "version": "1.0.0",
   "author": "Ryan Tuller",
-  "description": "Workspace dots with a liquid indicator that flows between them, and a red Akira bike that burns out on the active dot and rides over to crash on the next one",
+  "description": "Workspace dots with a red Akira bike that pops a wheelie, tears across to the active dot with a glowing tail-light trail, and settles level on the ground",
   "kinds": [
     "bar-widget"
   ],
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "Liquid Workspaces",
-    "description": "Workspace dots with a liquid indicator that flows between them, and a red Akira bike that burns out on the active dot and rides over to crash on the next one",
+    "description": "Workspace dots with a red Akira bike that pops a wheelie, tears across to the active dot with a glowing tail-light trail, and settles level on the ground",
     "category": "Compositor",
     "allowMultiple": false
   },
