@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "ryantzor.workspaces",
   "name": "Liquid Workspaces",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Ryan Tuller",
-  "description": "Workspace dots with a long, low red Akira bike that pops a wheelie, tears across to the active dot throwing sparks and a tail-light trail, and settles level on the ground. Silhouette referenced from \"Kaneda's Bike (Akira)\" by Mike BlueG (CC-BY 4.0); vector paths only, mesh not shipped",
+  "description": "Workspace dots with a flowing waterbending transition: water gathers around the active dot, whips across in an arcing ribbon with spray, and swirls into a calm ring on the next dot",
   "kinds": [
     "bar-widget"
   ],
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "Liquid Workspaces",
-    "description": "Workspace dots with a long, low red Akira bike that pops a wheelie, tears across to the active dot throwing sparks and a tail-light trail, and settles level on the ground. Silhouette referenced from \"Kaneda's Bike (Akira)\" by Mike BlueG (CC-BY 4.0); vector paths only, mesh not shipped",
+    "description": "Workspace dots with a flowing waterbending transition: water gathers around the active dot, whips across in an arcing ribbon with spray, and swirls into a calm ring on the next dot",
     "category": "Compositor",
     "allowMultiple": false
   },

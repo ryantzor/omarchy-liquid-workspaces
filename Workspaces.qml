@@ -188,7 +188,7 @@ BarWidget {
 
   Component.onCompleted: {
     refresh()
-    Qt.callLater(root.bikeSync)
+    Qt.callLater(root.waterSync)
   }
   onMonitorChanged: root.showActiveMode()
 
@@ -246,10 +246,10 @@ BarWidget {
   // ------------------------------------------------------------ workspace dots
   //
   // Each workspace is a dot, coloured from the bar's text color at the first
-  // to the accent at the last. The bike sits on the one you are on.
+  // to the accent at the last. A ring of water rests around the one you are on.
 
   // The preview harness can start before the palette has a value; fall back to
-  // the stock colors so the dots and the bike still draw.
+  // the stock colors so the dots and the water still draw.
   readonly property color fg: {
     if (root.bar && root.bar.barForeground !== undefined) return root.bar.barForeground
     var c = Color.foreground
@@ -264,7 +264,7 @@ BarWidget {
   readonly property real dotSize: Math.max(4, Math.round(root.thickness * 0.55))
   readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(1.5)
 
-  // Room past the widget's edges for the bike.
+  // Room past the widget's edges for the water.
   readonly property real spill: Style.space(10)
 
   readonly property var ids: root.workspaceIds()
@@ -385,16 +385,17 @@ BarWidget {
     onTriggered: herdrWatch.running = true
   }
 
-  // Easing shared by the bike animation.
+  // Easing shared by the water transition.
   function clamp01(v) { return Math.max(0, Math.min(1, v)) }
   function smooth(a, b, v) { var x = clamp01((v - a) / (b - a)); return x * x * (3 - 2 * x) }
-  function easeOut(v) { return 1 - Math.pow(1 - v, 3) }
-  function easeInOut(v) { return v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2 }
+  function easeOut(v) { v = clamp01(v); return 1 - Math.pow(1 - v, 3) }
+  function easeInOut(v) { v = clamp01(v); return v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2 }
+  function qtColor(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
 
-  // The slots move as the row is laid out; the bike measures its place from
+  // The slots move as the row is laid out; the water measures its place from
   // where the dots ended up.
   function rowMoved() {
-    root.bikeSync()
+    root.waterSync()
     canvas.requestPaint()
   }
 
@@ -405,872 +406,783 @@ BarWidget {
     Qt.callLater(root.rowMoved)
   }
 
-  // ---------------------------------------------------------------- the bike
+  // -------------------------------------------------------------- waterbending
   //
-  // A little red Akira bike lives on the dot of the workspace you are on. It
-  // sits level on the ground, pulls a wheelie and burns out right before it
-  // tears across the row to the new dot, then settles level on the ground
-  // again.
+  // A ribbon of water lives around the dot of the workspace you are on. When
+  // you switch, it coils and spirals around the old dot, lashes across the row
+  // in an arcing S-shaped whip with a curling tip and a spray of droplets, then
+  // wraps the new dot and spins down into a calm ring.
   //
-  // It is drawn in local pixels: the back wheel's contact point is the origin,
-  // the nose points along +x, and +y goes down. The whole thing is scaled to
-  // the bar, so it fits between the bar's edges at any size.
+  // It is drawn in local pixels: u runs along the row (the workspace dots) and
+  // v runs across it (down the bar). A vertical bar turns the whole canvas.
 
-  readonly property bool bikeOn: root.setting("bike", true)
-  // Akira blood-red pod palette (model reference: Kaneda's Bike by Mike BlueG,
-  // CC-BY 4.0; the silhouette is redrawn as vector Canvas paths, not shipped).
-  readonly property color bikeRed: "#E15A3C"
-  readonly property color bikeRedLight: "#FF7A55"
-  readonly property color bikeRedDark: "#8A2E1F"
-  readonly property color bikeBlack: "#0F0F0F"
-  readonly property color bikePanel: "#1E1E1E"
-  readonly property color bikeSilverHi: "#969696"
-  readonly property color bikeSilver: "#787878"
-  readonly property color bikeSilverLo: "#5A5A5A"
-  readonly property color bikeGold: "#B4874B"
-  readonly property color bikeTail: "#FF4A3A"
+  readonly property bool waterOn: root.setting("water", true)
+  readonly property color waterDeep: "#07347A"
+  readonly property color waterBlue: "#1A83F7"
+  readonly property color waterAqua: "#43D4FF"
+  readonly property color waterFoam: "#F0FDFF"
+  readonly property color waterGlow: "#48C9FF"
 
-  readonly property real bikeUnit: root.barSize / 26
-  readonly property real bikeFrontX: 16.8
-  // Middle of the long, low pod along its length, so it centres on a dot.
-  readonly property real bikeMid: 8.6
-  readonly property real bikeGround: root.thickness * 0.55 + 1
+  // Resting ring around the active dot, and how far it swells while gathering.
+  readonly property real waterRingRX: 6.4
+  readonly property real waterRingRY: 4.6
+  readonly property real waterGrowRX: 2.6
+  readonly property real waterGrowRY: 1.4
 
-  // off | rise | rest | wheelie | ride | arrive
-  property string bikePhase: "off"
-  property real bikeT: 0
-  property real bikePhaseDur: 0
-  property real bikeU: 0
-  property real bikeFromU: 0
-  property real bikeToU: 0
-  property real bikeTilt: 0
-  property real bikeFromTilt: 0
-  property real bikeToTilt: 0
-  property real bikeAlpha: 0
-  property real bikeFromAlpha: 0
-  property real bikeToAlpha: 0
-  property real bikeScale: 1
-  property real bikeFromScale: 1
-  property real bikeToScale: 1
-  property int bikeDir: 1
-  property real bikeSpin: 0
-  property real bikeSpinF: 0
-  property real bikeRev: 0
-  property real bikeClock: 0
-  property real bikePuffClock: 0
-  property real bikeSparkClock: 0
-  property real bikeSparkFClock: 0
-  property var bikePuffs: []
-  property int bikeWorkspace: -1
+  // off | gather | lash | wrap | rest
+  property string waterPhase: "off"
+  property real waterT: 0
+  property real waterPhaseDur: 0
+  property real waterFromU: 0
+  property real waterFromV: 0
+  property real waterToU: 0
+  property real waterToV: 0
+  property real waterMassU: 0
+  property real waterMassV: 0
+  property int waterDir: 1
+  property int waterSpinDir: 1
+  property real waterDist: 0
+  property real waterHead: 0
+  property real waterTail: 0
+  property real waterCurl: 0
+  property real waterCurlStart: 0
+  property real waterTailStart: 0
+  property real waterLift: 0
+  property real waterWave: 0
+  property real waterClock: 0
+  property real waterDropClock: 0
+  property var waterDrops: []
+  property int waterWorkspace: -1
 
-  // `omarchy agent look plugin --set previewBike=wheelie|ride|arrive` draws a
-  // pose without a monitor or a running bar.
-  property string previewBike: ""
+  // `omarchy agent look plugin --set previewWater=lash|wrap|gather|rest`
+  // draws a still pose without a running transition. previewWaterTo picks the
+  // target dot for the still (defaults to two slots away).
+  property string previewWater: ""
+  property int previewWaterTo: -1
 
-  readonly property bool bikeAnimating: (root.bikePhase !== "off" && (root.bikePhase !== "rest" || root.bikeRev > 0.002))
-    || root.bikePuffs.length > 0
+  readonly property bool waterAnimating: !Style.reduceMotion
+    && ((root.waterPhase !== "off" && root.waterPhase !== "rest") || root.waterDrops.length > 0)
 
-  function bikeCross() {
+  function waterCross() {
     return (root.vertical ? row.width : row.height) / 2 + root.spill
   }
 
-  function bikeEnter(phase, duration) {
-    root.bikePhase = phase
-    root.bikeT = 0
-    root.bikeClock = 0
-    root.bikePuffClock = 0
-    root.bikeSparkClock = 0
-    root.bikeSparkFClock = 0
-    root.bikePhaseDur = duration === undefined ? 0 : duration
+  function waterRowLen() {
+    return root.vertical ? row.height : row.width
   }
 
-  function bikeFacing(index) {
-    // Face the middle of the row, so the bike stays inside the widget.
-    return index >= root.ids.length - 1 ? -1 : 1
+  function waterRowThick() {
+    return root.vertical ? row.width : row.height
   }
 
-  function bikeSpawn(index) {
+  function waterEnter(phase, duration) {
+    root.waterPhase = phase
+    root.waterT = 0
+    root.waterPhaseDur = duration
+    root.waterDropClock = 0
+  }
+
+  function waterPlace(index) {
     var u = root.centerOf(index)
     if (u < 0) return
-    var dir = root.bikeFacing(index)
-    root.bikeU = u - dir * root.bikeMid
-    root.bikeFromU = root.bikeU
-    root.bikeToU = root.bikeU
-    root.bikeDir = dir
-    root.bikeTilt = 0
-    root.bikeFromTilt = 0
-    root.bikeToTilt = 0
-    root.bikeAlpha = 0
-    root.bikeFromAlpha = 0
-    root.bikeToAlpha = 1
-    root.bikeScale = 0.62
-    root.bikeFromScale = 0.62
-    root.bikeToScale = 1
-    root.bikeSpin = 0
-    root.bikeSpinF = 0
-    root.bikeRev = 0
-    root.bikePuffs = []
-    root.bikeEnter("rise", Style.duration(300))
+    var c = root.waterCross()
+    root.waterFromU = u
+    root.waterToU = u
+    root.waterMassU = u
+    root.waterFromV = c
+    root.waterToV = c
+    root.waterMassV = c
+    root.waterDir = 1
+    root.waterSpinDir = 1
+    root.waterDist = 0
+    root.waterHead = 1
+    root.waterTail = 1
+    root.waterCurl = 0
+    root.waterLift = 0
+    root.waterWave = 0
   }
 
-  function bikePlace(index) {
-    var u = root.centerOf(index)
-    if (u < 0) return
-    var dir = root.bikeFacing(index)
-    root.bikeU = u - dir * root.bikeMid
-    root.bikeFromU = root.bikeU
-    root.bikeToU = root.bikeU
-    root.bikeDir = dir
-    root.bikeTilt = 0
-    root.bikeAlpha = 1
-    root.bikeScale = 1
-    root.bikeSpinF = root.bikeSpin
-    canvas.requestPaint()
-  }
-
-  function bikeSync() {
-    if (!root.bikeOn || Style.reduceMotion) {
-      root.bikePhase = "off"
+  function waterSync() {
+    if (!root.waterOn || Style.reduceMotion) {
+      root.waterPhase = "off"
+      root.waterDrops = []
       canvas.requestPaint()
       return
     }
+    // The preview harness has no monitor, so show the resting ring on the
+    // first dot there instead of leaving the widget empty.
     var index = root.shownIndex
+    if (index < 0 && root.bar === null && root.ids.length > 0) index = 0
     if (index < 0) return
     var id = root.activeWorkspaceId()
 
-    if (root.bikePhase === "off") {
-      root.bikeWorkspace = id
-      root.bikeSpawn(index)
+    if (root.waterPhase === "off") {
+      root.waterWorkspace = id
+      root.waterPlace(index)
+      root.waterPhase = "rest"
+      canvas.requestPaint()
       return
     }
-    if (id === root.bikeWorkspace) {
-      // The same workspace: only the row under the bike may have moved.
-      if (root.bikePhase === "rest") root.bikePlace(index)
-      return
-    }
-    root.bikeWorkspace = id
-    root.bikeGo(index)
-  }
-
-  function bikeGo(index) {
-    var u = root.centerOf(index)
-    if (u < 0) return
-    var dir = u >= root.bikeU ? 1 : -1
-    root.bikeDir = dir
-    root.bikeFromU = root.bikeU
-    // Pop a wheelie on the spot, then the front tyre comes down and it rides
-    // centred on the new dot, level on the ground.
-    root.bikeToU = u - dir * root.bikeMid
-    root.bikeFromTilt = root.bikeTilt
-    root.bikeToTilt = 33
-    root.bikeFromAlpha = root.bikeAlpha
-    root.bikeToAlpha = 1
-    root.bikeFromScale = root.bikeScale
-    root.bikeToScale = 1
-    root.bikeEnter("wheelie", Style.duration(420))
-  }
-
-  function bikePuff(strength, atFront) {
-    var dir = root.bikeDir
-    var u = root.bikeU + (atFront ? dir * root.bikeFrontX : 0)
-    var v = root.bikeCross() + root.bikeGround - 1
-    var next = root.bikePuffs.slice()
-    var count = Math.random() < 0.45 ? 2 : 1
-    for (var i = 0; i < count; i++) {
-      next.push({
-        kind: "smoke",
-        u: u - dir * (1 + Math.random() * 2.5),
-        v: v - Math.random() * 1.5,
-        vu: -dir * (5 + Math.random() * 16) * strength,
-        vv: -(3 + Math.random() * 8) * strength,
-        g: -3,
-        r: (1.1 + Math.random() * 1.4) * (0.7 + strength * 0.5),
-        life: 1,
-        decay: 0.45 + Math.random() * 0.4
-      })
-    }
-    root.bikePuffs = next
-  }
-
-  function bikePushParticle(p) {
-    var next = root.bikePuffs.slice()
-    next.push(p)
-    if (next.length > 80) next = next.slice(next.length - 80)
-    root.bikePuffs = next
-  }
-
-  // Akira's electric motor cracks green off the front wheel at speed.
-  function bikeSparkFront(strength) {
-    var dir = root.bikeDir
-    var u = root.bikeU + dir * root.bikeFrontX
-    var v = root.bikeCross() + root.bikeGround - 0.4
-    var count = 1 + (Math.random() < 0.35 ? 1 : 0)
-    for (var i = 0; i < count; i++) {
-      root.bikePushParticle({
-        kind: "spark",
-        green: true,
-        u: u + (Math.random() - 0.5) * 1.2,
-        v: v - Math.random() * 1.6,
-        vu: (Math.random() - 0.5) * 44 * (0.6 + strength * 0.4),
-        vv: (Math.random() - 0.5) * 24 * (0.6 + strength * 0.4),
-        g: 0,
-        life: 1,
-        decay: 0.07 + Math.random() * 0.05,
-        hot: Math.random() < 0.35
-      })
-    }
-  }
-
-  // Friction sparks skitter rearward off the loaded rear tyre.
-  function bikeSparkRear(strength) {
-    var dir = root.bikeDir
-    var u = root.bikeU
-    var v = root.bikeCross() + root.bikeGround - 0.5
-    var count = 1 + (Math.random() < 0.45 ? 1 : 0)
-    for (var i = 0; i < count; i++) {
-      root.bikePushParticle({
-        kind: "spark",
-        green: false,
-        u: u + (Math.random() - 0.5) * 1.5,
-        v: v - Math.random() * 0.6,
-        vu: -dir * (18 + Math.random() * 38) * (0.5 + strength * 0.5),
-        vv: -(4 + Math.random() * 20),
-        g: 140,
-        life: 1,
-        decay: 0.07 + Math.random() * 0.05,
-        hot: Math.random() < 0.4
-      })
-    }
-  }
-
-  function bikeStepPuffs(dt) {
-    if (root.bikePuffs.length === 0) return
-    var next = []
-    for (var i = 0; i < root.bikePuffs.length; i++) {
-      var p = root.bikePuffs[i]
-      p.u += p.vu * dt
-      p.v += p.vv * dt
-      p.vv += p.g * dt
-      p.vu *= Math.pow(0.25, dt)
-      p.vv *= Math.pow(0.7, dt)
-      p.life -= dt / p.decay
-      if (p.life > 0) next.push(p)
-    }
-    root.bikePuffs = next
-  }
-
-  function bikeTick(dt) {
-    if (root.bikePhase === "off" && root.bikePuffs.length === 0) return
-    root.bikeClock += dt
-    root.bikeStepPuffs(dt)
-
-    if (root.bikePhase === "off") return
-
-    if (root.bikePhase === "rest") {
-      if (root.bikeRev > 0.002) {
-        root.bikeRev = Math.max(0, root.bikeRev - dt / 0.85)
-        root.bikeSpin = (root.bikeSpin + (6 + root.bikeRev * 55) * dt) % (Math.PI * 2)
-        // Idle burnout: the bike stays level and just shudders a little.
-        root.bikeTilt = Math.sin(root.bikeClock * 30) * 0.7 * Math.min(1, root.bikeRev * 1.5)
-        root.bikePuffClock += dt
-        if (root.bikePuffClock >= 0.08) {
-          root.bikePuffClock = 0
-          root.bikePuff(0.5 + root.bikeRev * 0.5, false)
-        }
-        if (root.bikeRev > 0.25) {
-          root.bikeSparkClock += dt
-          if (root.bikeSparkClock >= 0.085) {
-            root.bikeSparkClock = 0
-            root.bikeSparkRear(0.7)
-          }
-        }
-        if (root.bikeRev <= 0.002) {
-          root.bikeRev = 0
-          root.bikeTilt = 0
-        }
+    if (id === root.waterWorkspace) {
+      // The same workspace: only the row under the water may have moved.
+      if (root.waterPhase === "rest") {
+        root.waterPlace(index)
+        canvas.requestPaint()
       }
       return
     }
-
-    root.bikeT = Math.min(1, root.bikeT + dt * 1000 / Math.max(1, root.bikePhaseDur))
-    var t = root.bikeT
-
-    if (root.bikePhase === "rise") {
-      var rise = root.easeOut(t)
-      root.bikeScale = root.bikeFromScale + (root.bikeToScale - root.bikeFromScale) * rise
-      root.bikeTilt = 0
-      root.bikeAlpha = root.bikeFromAlpha + (root.bikeToAlpha - root.bikeFromAlpha) * Math.min(1, t * 2.4)
-      root.bikeSpin = (root.bikeSpin + (8 + 22 * rise) * dt) % (Math.PI * 2)
-      root.bikeSpinF = (root.bikeSpinF + 6 * rise * dt) % (Math.PI * 2)
-      root.bikePuffClock += dt
-      if (t > 0.4 && root.bikePuffClock >= 0.1) {
-        root.bikePuffClock = 0
-        root.bikePuff(0.5, false)
-      }
-      root.bikeSparkFClock += dt
-      if (t > 0.45 && root.bikeSparkFClock >= 0.1) {
-        root.bikeSparkFClock = 0
-        root.bikeSparkFront(0.55)
-      }
-      if (t >= 1) {
-        root.bikeTilt = 0
-        root.bikeAlpha = 1
-        root.bikeScale = 1
-        root.bikeEnter("rest")
-      }
-    } else if (root.bikePhase === "wheelie") {
-      // Caused lift: a short rear squat pre-load, then an ease-out pop to 36°
-      // with a little overshoot before settling at 33°.
-      var pop
-      if (t < 0.15) pop = -2 * (t / 0.15)
-      else if (t < 0.85) pop = -2 + 38 * root.easeOut((t - 0.15) / 0.70)
-      else pop = 36 - 3 * root.smooth(0, 1, (t - 0.85) / 0.15)
-      root.bikeU = root.bikeFromU
-      root.bikeTilt = pop
-      root.bikeAlpha = root.bikeFromAlpha + (root.bikeToAlpha - root.bikeFromAlpha) * Math.min(1, t * 4)
-      root.bikeScale = root.bikeFromScale + (root.bikeToScale - root.bikeFromScale) * Math.min(1, t * 4)
-      root.bikeSpin = (root.bikeSpin + (24 + 66 * Math.max(0, (pop + 2) / 38)) * dt) % (Math.PI * 2)
-      root.bikePuffClock += dt
-      if (root.bikePuffClock >= 0.05) {
-        root.bikePuffClock = 0
-        root.bikePuff(0.85, false)
-      }
-      if (t > 0.15) {
-        root.bikeSparkClock += dt
-        if (root.bikeSparkClock >= 0.06) {
-          root.bikeSparkClock = 0
-          root.bikeSparkRear(0.85)
-        }
-        root.bikeSparkFClock += dt
-        if (root.bikeSparkFClock >= 0.09) {
-          root.bikeSparkFClock = 0
-          root.bikeSparkFront(0.6)
-        }
-      }
-      if (t >= 1) {
-        var distance = Math.abs(root.bikeToU - root.bikeFromU)
-        root.bikeFromTilt = root.bikeTilt
-        root.bikeToTilt = 6
-        root.bikeEnter("ride", Style.duration(190 + Math.min(190, distance * 1.15)))
-      }
-    } else if (root.bikePhase === "ride") {
-      var glide = root.easeInOut(t)
-      var prevU = root.bikeU
-      root.bikeU = root.bikeFromU + (root.bikeToU - root.bikeFromU) * glide
-      // Roll, don't moonwalk: wheel angle follows distance travelled.
-      var travel = Math.abs(root.bikeU - prevU) / Math.max(0.01, root.bikeUnit * root.bikeScale)
-      root.bikeSpin = (root.bikeSpin + travel / 2.73) % (Math.PI * 2)
-      root.bikeSpinF = (root.bikeSpinF + travel / 2.64) % (Math.PI * 2)
-      root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * root.smooth(0, 0.6, t)
-      root.bikePuffClock += dt
-      if (root.bikePuffClock >= 0.075) {
-        root.bikePuffClock = 0
-        root.bikePuff(0.45, false)
-      }
-      root.bikeSparkFClock += dt
-      if (root.bikeSparkFClock >= 0.085) {
-        root.bikeSparkFClock = 0
-        root.bikeSparkFront(0.65)
-      }
-      if (t >= 1) {
-        root.bikeU = root.bikeToU
-        // Brake clunk: it dips slightly nose-down before rebounding level.
-        root.bikeFromTilt = root.bikeTilt
-        root.bikeToTilt = -2
-        root.bikeEnter("arrive", Style.duration(260))
-        root.bikeSparkRear(1.3)
-        root.bikeSparkRear(0.9)
-        root.bikePuff(0.55, false)
-      }
-    } else if (root.bikePhase === "arrive") {
-      root.bikeU = root.bikeToU
-      if (t < 0.4) {
-        root.bikeTilt = root.bikeFromTilt + (root.bikeToTilt - root.bikeFromTilt) * root.easeOut(t / 0.4)
-      } else {
-        root.bikeTilt = root.bikeToTilt + (0 - root.bikeToTilt) * root.easeOut((t - 0.4) / 0.6)
-      }
-      if (t >= 1) {
-        root.bikeTilt = 0
-        root.bikeSpin = 0
-        root.bikeSpinF = 0
-        root.bikeEnter("rest")
-      }
-    }
+    root.waterWorkspace = id
+    root.waterGo(index)
   }
 
-  function paintBike(ctx, cross) {
-    var preview = root.previewBike !== ""
-    if (!preview && (!root.bikeOn || root.bikePhase === "off" || root.bikeAlpha < 0.02)) return
+  function waterGo(index) {
+    var toU = root.centerOf(index)
+    if (toU < 0) return
+    var c = root.waterCross()
+    var airborne = root.waterPhase === "lash" || root.waterPhase === "wrap"
+    var fromU = root.waterMassU
+    var fromV = root.waterMassV
 
-    var state
-    if (preview) {
-      var pu = root.centerOf(Math.floor(root.ids.length / 2))
-      if (pu < 0) pu = (root.vertical ? row.width : row.height) / 2
-      var pose = root.previewBike
-      state = {
-        u: pu - root.bikeMid,
-        tilt: pose === "wheelie" ? 33 : (pose === "ride" ? 6 : 0),
-        alpha: 1,
-        dir: 1,
-        spin: 0.7,
-        spinF: 0.7,
-        scale: 1
-      }
+    if (airborne) {
+      // Keep the drop inside the bar so a quick second switch flows straight on
+      // from wherever the tip is, without leaving the top of the bar.
+      fromV = Math.max(root.spill + 8, Math.min(c + 3, fromV))
     } else {
-      state = {
-        u: root.bikeU,
-        tilt: root.bikeTilt,
-        alpha: root.bikeAlpha,
-        dir: root.bikeDir,
-        spin: root.bikeSpin,
-        spinF: root.bikeSpinF,
-        scale: root.bikeScale
-      }
+      fromV = c
     }
 
-    var bs = root.bikeUnit * state.scale
-    var ground = cross + root.bikeGround
-    var x = root.spill + state.u
+    root.waterFromU = fromU
+    root.waterFromV = fromV
+    root.waterToU = toU
+    root.waterToV = c
+    root.waterDir = toU >= fromU ? 1 : -1
+    root.waterSpinDir = root.waterDir
+    root.waterDist = Math.abs(toU - fromU)
+    root.waterHead = 0
+    root.waterTail = 0
+    root.waterCurl = 0
+    root.waterLift = 0
+    root.waterWave = 0
 
-    // Smoke and sparks behind the bike.
-    for (var i = 0; i < root.bikePuffs.length; i++) {
-      var p = root.bikePuffs[i]
-      var life = Math.max(0, p.life)
-      if (p.kind === "spark") {
-        // Green electric crackle off the front rim; orange friction off the
-        // rear tyre.
-        var sc = p.green ? (p.hot ? "#CFFF9A" : "#7CFF5A") : (p.hot ? "#FFD27A" : "#FF6A3D")
-        ctx.globalAlpha = Math.min(1, life * 1.15)
-        ctx.strokeStyle = sc
-        ctx.lineWidth = 0.85
-        ctx.lineCap = "round"
-        ctx.beginPath()
-        ctx.moveTo(root.spill + p.u, p.v)
-        ctx.lineTo(root.spill + p.u - p.vu * 0.022, p.v - p.vv * 0.022)
-        ctx.stroke()
-      } else {
-        var pr = p.r * (1.7 - life * 0.7)
-        var smoke = ctx.createRadialGradient(root.spill + p.u, p.v, 0, root.spill + p.u, p.v, pr)
-        smoke.addColorStop(0, Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.22 * life))
-        smoke.addColorStop(1, Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0))
-        ctx.globalAlpha = 1
-        ctx.fillStyle = smoke
-        ctx.beginPath()
-        ctx.ellipse(root.spill + p.u - pr, p.v - pr, pr * 2, pr * 2)
-        ctx.fill()
+    if (airborne) {
+      // Already in mid-air: bend straight on toward the new dot rather than
+      // stopping to gather again.
+      root.waterLift = 0.6
+      root.waterCurl = 0.35
+      root.waterWave = 0.55
+      root.waterEnter("lash", Style.duration(Math.round(230 + Math.min(190, root.waterDist * 0.9))))
+    } else {
+      root.waterMassU = fromU
+      root.waterMassV = fromV
+      root.waterEnter("gather", Style.duration(root.waterPhase === "gather" ? 150 : 250))
+    }
+  }
+
+  function waterBeginLash() {
+    root.waterHead = 0
+    root.waterTail = 0
+    root.waterCurl = 0
+    root.waterLift = 0.25
+    root.waterWave = 0
+    root.waterEnter("lash", Style.duration(Math.round(300 + Math.min(230, root.waterDist * 1.1))))
+  }
+
+  function waterBeginWrap() {
+    root.waterCurlStart = root.waterCurl
+    root.waterTailStart = root.waterTail
+    root.waterHead = 1
+    root.waterMassU = root.waterToU
+    root.waterMassV = root.waterToV
+    root.waterEnter("wrap", Style.duration(310))
+    root.waterSplash()
+  }
+
+  function waterAddDrop(u, v, vu, vv, r, ttl) {
+    var next = root.waterDrops.slice()
+    next.push({ u: u, v: v, vu: vu, vv: vv, r: r, life: 1, decay: 1 / Math.max(0.08, ttl) })
+    if (next.length > 60) next = next.slice(next.length - 60)
+    root.waterDrops = next
+  }
+
+  function waterSpawnTipDrop() {
+    var p = root.waterPoint(root.waterHead, true)
+    var prev = root.waterPoint(Math.max(0, root.waterHead - 0.04), false)
+    var du = p.u - prev.u
+    var dv = p.v - prev.v
+    var len = Math.sqrt(du * du + dv * dv)
+    if (len < 0.001) { du = root.waterDir; dv = 0; len = 1 }
+    var tx = du / len
+    var ty = dv / len
+    var nx = -ty
+    var ny = tx
+    var kick = (Math.random() - 0.5) * 34
+    var along = 10 + Math.random() * 26
+    root.waterAddDrop(
+      p.u + nx * (Math.random() - 0.5) * 2.2,
+      p.v + ny * (Math.random() - 0.5) * 2.2,
+      tx * along + nx * kick,
+      ty * along + ny * kick - 4,
+      0.65 + Math.random() * 0.75,
+      0.32 + Math.random() * 0.32
+    )
+  }
+
+  function waterSplash() {
+    for (var i = 0; i < 6; i++) {
+      var a = -2.75 + i * 0.42 + (Math.random() - 0.5) * 0.2
+      var speed = 14 + Math.random() * 22
+      root.waterAddDrop(
+        root.waterToU + Math.cos(a) * 5.5,
+        root.waterToV + Math.sin(a) * 3.4,
+        Math.cos(a) * speed + root.waterSpinDir * 5,
+        Math.sin(a) * speed,
+        0.65 + Math.random() * 0.65,
+        0.28 + Math.random() * 0.28
+      )
+    }
+  }
+
+  function waterStepDrops(dt) {
+    if (root.waterDrops.length === 0) return
+    var next = []
+    var rowLen = root.waterRowLen()
+    var top = root.spill + 0.9
+    var bottom = root.spill + root.waterRowThick() - 0.9
+    var left = 1.4 - root.spill
+    var right = rowLen + root.spill - 1.4
+
+    for (var i = 0; i < root.waterDrops.length; i++) {
+      var d = root.waterDrops[i]
+      d.vu *= Math.pow(0.22, dt)
+      d.vv *= Math.pow(0.45, dt)
+      d.vv += 88 * dt
+      d.u += d.vu * dt
+      d.v += d.vv * dt
+      if (d.v < top) { d.v = top; d.vv = Math.abs(d.vv) * 0.24 }
+      else if (d.v > bottom) { d.v = bottom; d.vv = -Math.abs(d.vv) * 0.18 }
+      if (d.u < left) { d.u = left; d.vu = Math.abs(d.vu) * 0.25 }
+      else if (d.u > right) { d.u = right; d.vu = -Math.abs(d.vu) * 0.25 }
+      d.life -= dt * d.decay
+      if (d.life > 0) next.push(d)
+    }
+    root.waterDrops = next
+  }
+
+  function waterTick(dt) {
+    if (root.waterPhase === "off") return
+    if (root.waterPhase === "rest" && root.waterDrops.length === 0) return
+
+    root.waterClock += dt
+    root.waterStepDrops(dt)
+    if (root.waterPhase === "rest") return
+
+    root.waterT = Math.min(1, root.waterT + dt * 1000 / Math.max(1, root.waterPhaseDur))
+    var t = root.waterT
+
+    if (root.waterPhase === "gather") {
+      root.waterMassU = root.waterFromU
+      root.waterMassV = root.waterFromV
+      if (t >= 1) root.waterBeginLash()
+      return
+    }
+
+    if (root.waterPhase === "lash") {
+      // The head shoots ahead quickly and eases into the new dot; the tail
+      // lingers at the old dot, then begins to pour across after it.
+      root.waterHead = 1 - Math.pow(1 - t, 2.2)
+      root.waterTail = 0.2 * root.smooth(0.62, 1.0, t)
+      root.waterLift = 0.25 + 0.75 * root.easeOut(Math.min(1, t / 0.46))
+      root.waterWave = 0.25 + t * 2.15
+      root.waterCurl = root.smooth(0.16, 0.52, t) * (1 - 0.28 * root.smooth(0.82, 1.0, t))
+
+      var p = root.waterPoint(root.waterHead, true)
+      root.waterMassU = p.u
+      root.waterMassV = p.v
+
+      root.waterDropClock += dt
+      if (t > 0.07 && t < 0.92 && root.waterDropClock >= 0.05) {
+        root.waterDropClock = 0
+        root.waterSpawnTipDrop()
+        if (Math.random() < 0.4) root.waterSpawnTipDrop()
+      }
+      if (t >= 1) root.waterBeginWrap()
+      return
+    }
+
+    if (root.waterPhase === "wrap") {
+      root.waterHead = 1
+      root.waterTail = root.waterTailStart + (1 - root.waterTailStart) * root.easeInOut(t)
+      root.waterCurl = root.waterCurlStart * (1 - root.smooth(0, 0.42, t))
+      root.waterLift = 1 - 0.22 * root.smooth(0, 0.85, t)
+      root.waterWave = 2.4 + t * 0.55
+      if (t >= 1) {
+        root.waterPhase = "rest"
+        root.waterT = 0
+        root.waterCurl = 0
+        root.waterLift = 0
+        root.waterHead = 1
+        root.waterTail = 1
+        root.waterPlace(root.shownIndex)
       }
     }
-    ctx.globalAlpha = 1
+  }
 
-    // A warm halo so the red reads against a dark bar.
-    var centre = x + state.dir * root.bikeMid * bs
-    var haloY = ground - 4 * bs
-    var halo = ctx.createRadialGradient(centre, haloY, 0, centre, haloY, 10 * bs)
-    halo.addColorStop(0, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0.26 * state.alpha))
-    halo.addColorStop(1, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0))
+  // ------------------------------------------------------------- water geometry
+
+  // A point on the whip, s = 0 at the source and s = 1 at the target dot. The
+  // arc rises between the dots, with a travelling sway and a tip that curls up
+  // and slightly back while it is lashing.
+  function waterPointFor(st, s, useCurl) {
+    var c = root.clamp01(s)
+    var room = Math.max(4, Math.min(st.fromV, st.toV) - root.spill - 1.5)
+    var amp = Math.min(8.2, room * 0.72) * st.lift
+    var arch = Math.sin(Math.PI * Math.pow(c, 0.88))
+    var sinPi = Math.sin(Math.PI * c)
+    var sway = Math.sin(2 * Math.PI * c + st.wave) * sinPi
+    var u = st.fromU + (st.toU - st.fromU) * c
+    var v = st.fromV + (st.toV - st.fromV) * c - amp * (arch * 0.88 + sway * 0.28)
+    var k = useCurl ? st.curl * root.smooth(0.72, 1.0, c) : 0
+    if (k > 0) {
+      u -= st.dir * k * Math.min(4.2, 2.4 + st.dist * 0.05)
+      v -= k * amp * 0.85
+    }
+    return { u: u, v: v }
+  }
+
+  function waterPoint(s, useCurl) {
+    return root.waterPointFor({
+      fromU: root.waterFromU, fromV: root.waterFromV, toU: root.waterToU, toV: root.waterToV,
+      dir: root.waterDir, dist: root.waterDist, curl: root.waterCurl, lift: root.waterLift,
+      wave: root.waterWave
+    }, s, useCurl)
+  }
+
+  // Half-width of the ribbon at q = 0 (tail) .. 1 (head): thick in the wake,
+  // slimmer along the body, with a rounded bulb of water at the tip.
+  function waterWidthAt(q, boost) {
+    var edge = root.smooth(0, 0.10, q)
+    var taper = 2.25 + (0.95 - 2.25) * q
+    var bulb = 0.95 * Math.sin(Math.PI * root.smooth(0.76, 1.0, q))
+    return Math.max(0.55, (taper * (0.42 + 0.58 * edge) + bulb) * boost)
+  }
+
+  function waterBodyColor(q) {
+    var a = root.waterBlue
+    var b = root.waterAqua
+    var k = q / 0.56
+    if (q >= 0.56) {
+      a = root.waterAqua
+      b = root.waterFoam
+      k = (q - 0.56) / 0.44
+    }
+    return Qt.rgba(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k, 1)
+  }
+
+  function traceArc(ctx, rx, ry, a0, a1, steps) {
+    ctx.beginPath()
+    for (var i = 0; i <= steps; i++) {
+      var a = a0 + (a1 - a0) * i / steps
+      var x = Math.cos(a) * rx
+      var y = Math.sin(a) * ry
+      if (i === 0) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+    }
+  }
+
+  function traceCrest(ctx, k) {
+    ctx.beginPath()
+    ctx.moveTo(-3.6 * k, -3.7 * k)
+    ctx.bezierCurveTo(-2.8 * k, -7.6 * k, 2.6 * k, -9.4 * k, 4.9 * k, -6.3 * k)
+    ctx.bezierCurveTo(6.2 * k, -4.6 * k, 5.5 * k, -3.2 * k, 3.6 * k, -3.0 * k)
+  }
+
+  function strokeSegment(ctx, x0, y0, x1, y1, width, style) {
+    ctx.strokeStyle = style
+    ctx.lineWidth = width
+    ctx.beginPath()
+    ctx.moveTo(x0, y0)
+    ctx.lineTo(x1, y1)
+    ctx.stroke()
+  }
+
+  // ----------------------------------------------------------------- painting
+
+  function paintRing(ctx, cu, cv, rx, ry, rotation, crestScale, extra, alpha, swirlSeed) {
+    if (alpha <= 0.01) return
+    var x = root.spill + cu
+
+    // Soft underwater glow behind the ring.
+    var haloR = rx + 5.4
+    var halo = ctx.createRadialGradient(x, cv, 0, x, cv, haloR)
+    halo.addColorStop(0, root.qtColor(root.waterAqua, 0.24 * alpha))
+    halo.addColorStop(0.55, root.qtColor(root.waterGlow, 0.10 * alpha))
+    halo.addColorStop(1, root.qtColor(root.waterGlow, 0))
     ctx.fillStyle = halo
     ctx.beginPath()
-    ctx.ellipse(centre - 10 * bs, haloY - 10 * bs, 20 * bs, 20 * bs)
+    ctx.ellipse(x - haloR, cv - haloR, haloR * 2, haloR * 2)
     ctx.fill()
 
-    // Akira-style long-exposure tail light: a hot red streak hanging off the
-    // back of the bike while it pops the wheelie and tears down the row.
-    if (!preview) {
-      var trailPower = 0
-      if (root.bikePhase === "wheelie") trailPower = root.smooth(0, 0.3, root.bikeT)
-      else if (root.bikePhase === "ride") trailPower = 1
-      else if (root.bikePhase === "arrive") trailPower = 1 - root.smooth(0, 0.55, root.bikeT)
-      if (trailPower > 0.01) {
-        // Follow the tail light through the wheelie tilt.
-        var tailTh = state.tilt * Math.PI / 180
-        var tailX = x + state.dir * (-2.45 * Math.cos(tailTh) - 4.9 * Math.sin(tailTh)) * bs
-        var tailY = ground + (2.45 * Math.sin(tailTh) - 4.9 * Math.cos(tailTh)) * bs
-        var trailLen = (12 + 15 * trailPower) * bs
-        var trail = ctx.createLinearGradient(tailX, tailY, tailX - state.dir * trailLen, tailY)
-        trail.addColorStop(0, Qt.rgba(root.bikeTail.r, root.bikeTail.g, root.bikeTail.b, 0.9 * trailPower * state.alpha))
-        trail.addColorStop(0.38, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0.48 * trailPower * state.alpha))
-        trail.addColorStop(1, Qt.rgba(root.bikeRed.r, root.bikeRed.g, root.bikeRed.b, 0))
-        ctx.strokeStyle = trail
-        ctx.lineWidth = 1.9 * bs
-        ctx.lineCap = "round"
-        ctx.beginPath()
-        ctx.moveTo(tailX, tailY)
-        ctx.lineTo(tailX - state.dir * trailLen, tailY)
-        ctx.stroke()
+    ctx.save()
+    ctx.translate(x, cv)
+    ctx.rotate(rotation)
+    ctx.lineCap = "round"
+    ctx.lineJoin = "round"
 
-        // A thin white-hot core close to the tail light.
-        var core = ctx.createLinearGradient(tailX, tailY, tailX - state.dir * trailLen * 0.5, tailY)
-        core.addColorStop(0, Qt.rgba(1, 0.92, 0.88, 0.75 * trailPower * state.alpha))
-        core.addColorStop(1, Qt.rgba(1, 0.92, 0.88, 0))
-        ctx.strokeStyle = core
-        ctx.lineWidth = 0.65 * bs
-        ctx.beginPath()
-        ctx.moveTo(tailX, tailY)
-        ctx.lineTo(tailX - state.dir * trailLen * 0.5, tailY)
-        ctx.stroke()
-      }
-    }
+    // Extra spiral wisps while the water gathers or spins down.
+    if (extra > 0.01) {
+      ctx.strokeStyle = root.qtColor(root.waterAqua, 0.52 * extra * alpha)
+      ctx.lineWidth = 1.15
+      root.traceArc(ctx, rx + 1.9, ry + 1.45, swirlSeed + 0.35, swirlSeed + 1.95, 18)
+      ctx.stroke()
 
-    // Speed streaks while it zooms.
-    if (!preview && root.bikePhase === "ride") {
-      var streak = Math.sin(root.bikeT * Math.PI)
-      ctx.strokeStyle = Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.22 * streak)
+      ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.56 * extra * alpha)
       ctx.lineWidth = 0.8
-      for (var s = 0; s < 3; s++) {
-        var sy = ground - (2.5 + s * 2.6) * bs
-        ctx.beginPath()
-        ctx.moveTo(x - state.dir * (6 + s * 4) * bs, sy)
-        ctx.lineTo(x - state.dir * (13 + s * 5) * bs, sy)
-        ctx.stroke()
-      }
+      root.traceArc(ctx, rx + 0.9, ry + 0.7, swirlSeed + 2.7, swirlSeed + 3.7, 14)
+      ctx.stroke()
+
+      ctx.strokeStyle = root.qtColor(root.waterBlue, 0.55 * extra * alpha)
+      ctx.lineWidth = 1.5
+      root.traceArc(ctx, rx + 2.4, ry + 1.8, swirlSeed + 4.1, swirlSeed + 4.85, 10)
+      ctx.stroke()
     }
 
-    ctx.save()
-    ctx.globalAlpha = state.alpha
-    ctx.translate(x, ground)
-    ctx.scale(bs * state.dir, bs)
-    ctx.rotate(-state.tilt * Math.PI / 180)
-    root.drawBike(ctx, state.spin, state.spinF, !preview && root.bikePhase === "ride")
-    ctx.restore()
-    ctx.globalAlpha = 1
-  }
-
-  function drawBikeWheel(ctx, cx, cy, r, spin, blur) {
-    ctx.save()
-    ctx.translate(cx, cy)
-
-    // Wide slick tyre.
-    ctx.fillStyle = root.bikeBlack
-    ctx.beginPath()
-    ctx.arc(0, 0, r, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = root.bikePanel
-    ctx.lineWidth = 0.55
-    ctx.beginPath()
-    ctx.arc(0, 0, r - 0.34, 0, Math.PI * 2)
+    // Main body of the ring, open on the left where the crest rises.
+    var a0 = -2.5
+    var a1 = 2.4
+    ctx.strokeStyle = root.qtColor(root.waterGlow, 0.18 * alpha)
+    ctx.lineWidth = 5.2
+    root.traceArc(ctx, rx, ry, a0, a1, 26)
     ctx.stroke()
 
-    // Silver rim and inner lip.
-    ctx.strokeStyle = root.bikeSilver
-    ctx.lineWidth = 0.5
-    ctx.beginPath()
-    ctx.arc(0, 0, r - 0.76, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.strokeStyle = root.bikeSilverLo
-    ctx.lineWidth = 0.3
-    ctx.beginPath()
-    ctx.arc(0, 0, r - 1.08, 0, Math.PI * 2)
+    ctx.strokeStyle = root.qtColor(root.waterDeep, 0.62 * alpha)
+    ctx.lineWidth = 3.1
+    root.traceArc(ctx, rx, ry, a0, a1, 26)
     ctx.stroke()
 
-    if (blur) {
-      // At speed the spokes blur to ghost arcs.
-      ctx.strokeStyle = root.bikeSilverHi
-      ctx.lineWidth = 0.34
-      ctx.globalAlpha = 0.55
-      for (var b = 0; b < 2; b++) {
-        var a0 = spin * (b ? -0.7 : 0.7) + b * 1.7
-        ctx.beginPath()
-        ctx.arc(0, 0, r - 1.2, a0, a0 + 1.25)
-        ctx.stroke()
-      }
-      ctx.globalAlpha = 1
-    } else {
-      ctx.save()
-      ctx.rotate(spin)
-      ctx.strokeStyle = root.bikeSilverHi
-      ctx.lineWidth = 0.4
-      ctx.lineCap = "round"
-      for (var i = 0; i < 3; i++) {
-        var a = i * Math.PI * 2 / 3
-        ctx.beginPath()
-        ctx.moveTo(Math.cos(a) * 0.78, Math.sin(a) * 0.78)
-        ctx.lineTo(Math.cos(a) * (r - 1.15), Math.sin(a) * (r - 1.15))
-        ctx.stroke()
-      }
-      ctx.restore()
-    }
-
-    // Gold hub.
-    ctx.fillStyle = root.bikeGold
-    ctx.beginPath()
-    ctx.arc(0, 0, 0.78, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = root.bikePanel
-    ctx.beginPath()
-    ctx.arc(0, 0, 0.3, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.restore()
-  }
-
-  function drawBike(ctx, spin, spinF, blur) {
-    // Full-length red monocoque fairing: pointed tail, low belly, long nose.
-    ctx.fillStyle = root.bikeRed
-    ctx.beginPath()
-    ctx.moveTo(-2.65, -5.0)
-    ctx.quadraticCurveTo(-1.6, -6.3, 0.3, -7.6)
-    ctx.quadraticCurveTo(4.0, -8.6, 6.0, -8.65)
-    ctx.quadraticCurveTo(9.5, -8.3, 11.0, -8.0)
-    ctx.quadraticCurveTo(14.2, -7.4, 15.6, -6.9)
-    ctx.quadraticCurveTo(18.3, -5.4, 19.44, -4.95)
-    ctx.lineTo(18.4, -3.8)
-    ctx.quadraticCurveTo(16.0, -1.4, 14.8, -1.5)
-    ctx.quadraticCurveTo(11.0, -1.3, 9.0, -1.4)
-    ctx.quadraticCurveTo(5.0, -1.4, 3.2, -1.6)
-    ctx.quadraticCurveTo(0.4, -2.2, -0.8, -2.4)
-    ctx.quadraticCurveTo(-2.0, -3.0, -2.65, -5.0)
-    ctx.closePath()
-    ctx.fill()
-
-    // Pinstripe highlight along the tank crest.
-    ctx.strokeStyle = root.bikeRedLight
-    ctx.lineWidth = 0.5
-    ctx.beginPath()
-    ctx.moveTo(1.8, -7.75)
-    ctx.quadraticCurveTo(5.5, -8.5, 9.5, -8.05)
-    ctx.quadraticCurveTo(12.5, -7.6, 15.0, -6.85)
+    var grad = ctx.createLinearGradient(-rx, -ry, rx, ry)
+    grad.addColorStop(0, root.qtColor(root.waterBlue, 0.95 * alpha))
+    grad.addColorStop(0.45, root.qtColor(root.waterAqua, alpha))
+    grad.addColorStop(1, root.qtColor(root.waterFoam, alpha))
+    ctx.strokeStyle = grad
+    ctx.lineWidth = 2.0
+    root.traceArc(ctx, rx, ry, a0, a1, 26)
     ctx.stroke()
 
-    // Pale windscreen / upper nose fairing (the signature white panel).
-    ctx.fillStyle = Qt.rgba(0.93, 0.96, 1.0, 0.88)
-    ctx.beginPath()
-    ctx.moveTo(9.3, -8.08)
-    ctx.quadraticCurveTo(13.8, -7.55, 17.2, -5.75)
-    ctx.lineTo(15.0, -4.95)
-    ctx.quadraticCurveTo(12.8, -6.25, 8.9, -6.95)
-    ctx.closePath()
-    ctx.fill()
-    ctx.strokeStyle = "rgba(220,245,255,0.7)"
-    ctx.lineWidth = 0.3
-    ctx.beginPath()
-    ctx.moveTo(9.2, -8.02)
-    ctx.quadraticCurveTo(13.8, -7.5, 17.2, -5.75)
-    ctx.stroke()
-
-    // Dark underbelly sliver.
-    ctx.fillStyle = root.bikeRedDark
-    ctx.beginPath()
-    ctx.moveTo(4.4, -2.5)
-    ctx.quadraticCurveTo(8.8, -2.0, 14.6, -2.25)
-    ctx.quadraticCurveTo(13.8, -1.55, 9.0, -1.45)
-    ctx.quadraticCurveTo(5.4, -1.5, 4.4, -2.5)
-    ctx.closePath()
-    ctx.fill()
-
-    // Side-panel seams.
-    ctx.globalAlpha = 0.5
-    ctx.strokeStyle = root.bikePanel
-    ctx.lineWidth = 0.36
-    ctx.beginPath()
-    ctx.moveTo(14.7, -5.8)
-    ctx.lineTo(12.6, -2.0)
-    ctx.moveTo(4.4, -5.7)
-    ctx.lineTo(3.2, -3.1)
-    ctx.stroke()
-    ctx.globalAlpha = 1
-
-    // Exposed engine case tucked low.
-    ctx.fillStyle = root.bikeSilverLo
-    ctx.beginPath()
-    ctx.arc(5.1, -3.15, 1.25, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = root.bikeSilverHi
-    ctx.lineWidth = 0.35
-    ctx.beginPath()
-    ctx.arc(5.1, -3.15, 1.05, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.fillStyle = root.bikeGold
-    ctx.beginPath()
-    ctx.arc(5.1, -3.15, 0.32, 0, Math.PI * 2)
-    ctx.fill()
-
-    // Big wheels in front of the shell so the arches cut away cleanly.
-    root.drawBikeWheel(ctx, 0, -2.73, 2.73, spin, blur)
-    root.drawBikeWheel(ctx, root.bikeFrontX, -2.64, 2.64, spinF, blur)
-
-    // Swingarm and raked fork over the wheels.
-    ctx.lineCap = "round"
-    ctx.strokeStyle = root.bikeSilver
-    ctx.lineWidth = 1.0
-    ctx.beginPath()
-    ctx.moveTo(0, -2.45)
-    ctx.lineTo(3.6, -3.9)
-    ctx.stroke()
-
-    ctx.strokeStyle = root.bikeGold
+    // Wet highlight along the top-right shoulder.
+    ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.82 * alpha)
     ctx.lineWidth = 0.62
-    ctx.beginPath()
-    ctx.moveTo(root.bikeFrontX, -2.64)
-    ctx.lineTo(16.0, -4.0)
+    root.traceArc(ctx, rx - 0.15, ry - 0.42, -2.1, -0.15, 14)
     ctx.stroke()
 
-    ctx.strokeStyle = root.bikeSilverHi
-    ctx.lineWidth = 0.72
-    ctx.beginPath()
-    ctx.moveTo(16.0, -4.0)
-    ctx.lineTo(14.9, -4.7)
-    ctx.lineTo(13.6, -7.5)
-    ctx.stroke()
+    // Crest: a small curling wave rising off the ring's upper-left shoulder.
+    if (crestScale > 0.01) {
+      var k = crestScale
+      ctx.strokeStyle = root.qtColor(root.waterDeep, 0.64 * alpha)
+      ctx.lineWidth = 3.0
+      root.traceCrest(ctx, k)
+      ctx.stroke()
 
-    // Clip-on grip and a bar-end mirror nub.
-    ctx.strokeStyle = root.bikePanel
-    ctx.lineWidth = 0.88
-    ctx.beginPath()
-    ctx.moveTo(13.45, -7.55)
-    ctx.lineTo(14.35, -7.35)
-    ctx.stroke()
-    ctx.strokeStyle = root.bikeSilverHi
-    ctx.lineWidth = 0.35
-    ctx.beginPath()
-    ctx.moveTo(14.0, -7.4)
-    ctx.lineTo(14.35, -8.1)
-    ctx.stroke()
-    ctx.fillStyle = root.bikePanel
-    ctx.beginPath()
-    ctx.arc(14.4, -8.25, 0.55, 0, Math.PI * 2)
-    ctx.fill()
+      var crestGrad = ctx.createLinearGradient(-4 * k, -9 * k, 6 * k, -2 * k)
+      crestGrad.addColorStop(0, root.qtColor(root.waterBlue, 0.96 * alpha))
+      crestGrad.addColorStop(0.55, root.qtColor(root.waterAqua, alpha))
+      crestGrad.addColorStop(1, root.qtColor(root.waterFoam, alpha))
+      ctx.strokeStyle = crestGrad
+      ctx.lineWidth = 1.85
+      root.traceCrest(ctx, k)
+      ctx.stroke()
 
-    // Low exhaust stub with gold collar.
-    ctx.strokeStyle = root.bikeSilver
-    ctx.lineWidth = 0.95
-    ctx.beginPath()
-    ctx.moveTo(5.5, -2.05)
-    ctx.lineTo(2.6, -2.35)
-    ctx.stroke()
-    ctx.strokeStyle = root.bikeGold
-    ctx.lineWidth = 0.8
-    ctx.beginPath()
-    ctx.moveTo(2.95, -2.31)
-    ctx.lineTo(2.45, -2.4)
-    ctx.stroke()
-
-    // Seat scoop sunk into the pod, piped in gold.
-    ctx.fillStyle = root.bikePanel
-    ctx.beginPath()
-    ctx.moveTo(1.5, -7.25)
-    ctx.quadraticCurveTo(4.5, -6.82, 7.6, -7.25)
-    ctx.lineTo(7.85, -6.6)
-    ctx.quadraticCurveTo(4.5, -6.32, 1.5, -6.65)
-    ctx.closePath()
-    ctx.fill()
-    ctx.strokeStyle = root.bikeGold
-    ctx.lineWidth = 0.28
-    ctx.beginPath()
-    ctx.moveTo(1.7, -7.22)
-    ctx.quadraticCurveTo(4.5, -6.8, 7.5, -7.2)
-    ctx.stroke()
-
-    // Recumbent rider, sunk low in the shell: rim light first then the dark
-    // suit so it reads on a dark bar.
-    ctx.lineCap = "round"
-    ctx.strokeStyle = "#6B5C94"
-    ctx.lineWidth = 2.5
-    ctx.beginPath()
-    ctx.moveTo(4.6, -6.75)
-    ctx.quadraticCurveTo(6.1, -7.9, 7.9, -8.75)
-    ctx.stroke()
-    ctx.strokeStyle = "#241D33"
-    ctx.lineWidth = 1.8
-    ctx.beginPath()
-    ctx.moveTo(4.6, -6.75)
-    ctx.quadraticCurveTo(6.1, -7.9, 7.9, -8.75)
-    ctx.stroke()
-
-    // Arm reaching to the clip-ons.
-    ctx.strokeStyle = "#6B5C94"
-    ctx.lineWidth = 1.55
-    ctx.beginPath()
-    ctx.moveTo(7.9, -8.7)
-    ctx.lineTo(10.4, -8.0)
-    ctx.lineTo(13.45, -7.55)
-    ctx.stroke()
-    ctx.strokeStyle = "#241D33"
-    ctx.lineWidth = 1.0
-    ctx.beginPath()
-    ctx.moveTo(7.9, -8.7)
-    ctx.lineTo(10.4, -8.0)
-    ctx.lineTo(13.45, -7.55)
-    ctx.stroke()
-
-    // Leg bent, boot on the peg.
-    ctx.strokeStyle = "#6B5C94"
-    ctx.lineWidth = 1.7
-    ctx.beginPath()
-    ctx.moveTo(4.5, -6.65)
-    ctx.lineTo(2.8, -6.05)
-    ctx.lineTo(1.5, -5.35)
-    ctx.stroke()
-    ctx.strokeStyle = "#241D33"
-    ctx.lineWidth = 1.15
-    ctx.beginPath()
-    ctx.moveTo(4.5, -6.65)
-    ctx.lineTo(2.8, -6.05)
-    ctx.lineTo(1.5, -5.35)
-    ctx.stroke()
-
-    // Helmet just proud of the crest, cyan visor.
-    ctx.fillStyle = "#2E2542"
-    ctx.beginPath()
-    ctx.arc(9.3, -9.5, 1.45, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = "#6B5C94"
-    ctx.lineWidth = 0.45
-    ctx.beginPath()
-    ctx.arc(9.3, -9.5, 1.45, Math.PI * 0.85, Math.PI * 1.75)
-    ctx.stroke()
-    ctx.strokeStyle = "#8AF8FF"
-    ctx.lineWidth = 0.5
-    ctx.beginPath()
-    ctx.arc(9.3, -9.5, 1.02, -0.5, 0.7)
-    ctx.stroke()
-
-    // Tail-light cluster.
-    var tailGlow = ctx.createRadialGradient(-2.4, -5.0, 0, -2.4, -5.0, 1.5)
-    tailGlow.addColorStop(0, "rgba(255,74,58,0.55)")
-    tailGlow.addColorStop(1, "rgba(255,74,58,0)")
-    ctx.fillStyle = tailGlow
-    ctx.beginPath()
-    ctx.arc(-2.4, -5.0, 1.5, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = root.bikeTail
-    for (var tl = 0; tl < 3; tl++) {
+      ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.86 * alpha)
+      ctx.lineWidth = 0.56
       ctx.beginPath()
-      ctx.arc(-2.42, -5.32 + tl * 0.32, 0.26, 0, Math.PI * 2)
+      ctx.moveTo(-2.4 * k, -5.9 * k)
+      ctx.bezierCurveTo(-0.6 * k, -8.3 * k, 2.4 * k, -8.7 * k, 4.2 * k, -6.9 * k)
+      ctx.stroke()
+
+      // Curled-over tip catching the light.
+      ctx.fillStyle = Qt.rgba(1, 1, 1, 0.9 * alpha)
+      ctx.beginPath()
+      ctx.arc(4.95 * k, -6.1 * k, 0.72, 0, Math.PI * 2)
       ctx.fill()
     }
 
-    // Round nose headlight with bloom.
-    var beam = ctx.createRadialGradient(19.2, -4.95, 0, 19.2, -4.95, 2.4)
-    beam.addColorStop(0, "rgba(220,245,255,0.55)")
-    beam.addColorStop(1, "rgba(220,245,255,0)")
-    ctx.fillStyle = beam
+    // A couple of stray droplets hovering off the crest.
+    ctx.fillStyle = root.qtColor(root.waterFoam, 0.85 * alpha)
     ctx.beginPath()
-    ctx.arc(19.2, -4.95, 2.4, 0, Math.PI * 2)
+    ctx.arc(7.7, -7.0, 0.85, 0, Math.PI * 2)
     ctx.fill()
-    ctx.fillStyle = "#FFFFFF"
+    ctx.fillStyle = root.qtColor(root.waterAqua, 0.8 * alpha)
     ctx.beginPath()
-    ctx.arc(19.2, -4.95, 0.85, 0, Math.PI * 2)
+    ctx.arc(8.9, -4.9, 0.58, 0, Math.PI * 2)
     ctx.fill()
+
+    ctx.restore()
   }
 
-  FrameAnimation {
-    running: root.bikeAnimating
-    onTriggered: {
-      root.bikeTick(Math.min(0.05, frameTime))
-      canvas.requestPaint()
+  function paintGather(ctx, cu, cv, t, alpha, spinDir) {
+    var w = root.clamp01(t)
+    var e = root.easeOut(w)
+    var rx = root.waterRingRX + root.waterGrowRX * e
+    var ry = root.waterRingRY + root.waterGrowRY * e
+    var rotation = spinDir * 2.4 * Math.PI * Math.pow(w, 1.6)
+    var crest = 1 + 0.1 * Math.sin(Math.PI * w)
+    var extra = Math.sin(Math.PI * w)
+    root.paintRing(ctx, cu, cv, rx, ry, rotation, crest, extra, alpha, spinDir * w * 5.2)
+  }
+
+  function paintLashGather(ctx, cu, cv, t, alpha, spinDir) {
+    var rx = root.waterRingRX + root.waterGrowRX
+    var ry = root.waterRingRY + root.waterGrowRY
+    var rotation = spinDir * (2.4 * Math.PI + t * 5.0)
+    var extra = Math.sin(Math.PI * root.clamp01(t / 0.36))
+    root.paintRing(ctx, cu, cv, rx, ry, rotation, 1, extra, alpha, spinDir * (5.2 + t * 8))
+  }
+
+  function paintWrapRing(ctx, cu, cv, t, spinDir) {
+    var w = root.clamp01(t)
+    var e = root.easeOut(w)
+    var rx = root.waterRingRX + root.waterGrowRX * (1 - e)
+    var ry = root.waterRingRY + root.waterGrowRY * (1 - e)
+    var rotation = spinDir * 2 * Math.PI * (1 - e)
+    var crest = 1 + 0.1 * Math.sin(Math.PI * w)
+    var extra = 1 - root.smooth(0, 0.72, w)
+    root.paintRing(ctx, cu, cv, rx, ry, rotation, crest, extra, 1, spinDir * (2.5 - w * 1.2))
+  }
+
+  function paintStream(ctx, st) {
+    var span = st.head - st.tail
+    if (span <= 0.004 || st.alpha <= 0.01) return
+
+    var N = 34
+    var pts = []
+    for (var i = 0; i <= N; i++) {
+      var q = i / N
+      var p = root.waterPointFor(st, st.tail + span * q, true)
+      pts.push({ u: p.u, v: p.v })
+    }
+
+    var boost = 1 + 0.22 * (1 - span)
+    ctx.lineCap = "round"
+    ctx.lineJoin = "round"
+
+    // Luminous halo around the whole ribbon.
+    for (i = 1; i <= N; i++) {
+      q = (i - 0.5) / N
+      var w = root.waterWidthAt(q, boost) * 2
+      root.strokeSegment(ctx, root.spill + pts[i - 1].u, pts[i - 1].v, root.spill + pts[i].u, pts[i].v,
+        w + 4.4, root.qtColor(root.waterGlow, 0.13 * st.alpha))
+    }
+
+    // Deep-water edge so the ribbon reads on any bar colour.
+    for (i = 1; i <= N; i++) {
+      q = (i - 0.5) / N
+      w = root.waterWidthAt(q, boost) * 2
+      root.strokeSegment(ctx, root.spill + pts[i - 1].u, pts[i - 1].v, root.spill + pts[i].u, pts[i].v,
+        w + 1.9, root.qtColor(root.waterDeep, 0.64 * st.alpha))
+    }
+
+    // Body: deep blue in the wake, bright aqua and foam at the leading edge.
+    for (i = 1; i <= N; i++) {
+      q = (i - 0.5) / N
+      w = root.waterWidthAt(q, boost) * 2
+      var col = root.waterBodyColor(q)
+      root.strokeSegment(ctx, root.spill + pts[i - 1].u, pts[i - 1].v, root.spill + pts[i].u, pts[i].v,
+        w, Qt.rgba(col.r, col.g, col.b, (0.86 + 0.14 * q) * st.alpha))
+    }
+
+    // Wet highlight riding the upper edge.
+    var prevX = 0
+    var prevY = 0
+    var havePrev = false
+    for (i = 1; i <= N; i++) {
+      q = (i - 0.5) / N
+      var dx = pts[i].u - pts[i - 1].u
+      var dy = pts[i].v - pts[i - 1].v
+      var len = Math.sqrt(dx * dx + dy * dy)
+      if (len < 0.0001) continue
+      var nx = -dy / len
+      var ny = dx / len
+      if (ny > 0) { nx = -nx; ny = -ny }
+      var off = root.waterWidthAt(q, boost) * 0.34
+      var hx = root.spill + pts[i].u + nx * off
+      var hy = pts[i].v + ny * off
+      if (havePrev) {
+        var ha = root.smooth(0.08, 0.2, q) * (1 - root.smooth(0.86, 0.98, q)) * st.alpha
+        if (ha > 0.01) {
+          root.strokeSegment(ctx, prevX, prevY, hx, hy, Math.max(0.45, root.waterWidthAt(q, boost) * 0.54),
+            Qt.rgba(1, 1, 1, 0.82 * ha))
+        }
+      }
+      prevX = hx
+      prevY = hy
+      havePrev = true
+    }
+
+    // Braided second strand, a lighter current weaving under the main whip.
+    var N2 = 24
+    var s0 = null
+    for (i = 0; i <= N2; i++) {
+      var tq = i / N2
+      var p2 = root.waterPointFor(st, st.tail + span * tq, true)
+      var phase2 = tq * Math.PI * 2.5 + st.wave * 1.7 + 0.6
+      var cur = {
+        u: p2.u + st.dir * Math.cos(phase2) * 1.1,
+        v: p2.v + (0.35 + 0.65 * Math.abs(Math.sin(phase2))) * (1.3 + 1.3 * tq)
+      }
+      if (s0 !== null) {
+        var fa = root.smooth(0.03, 0.16, tq) * (1 - root.smooth(0.88, 1.0, tq)) * st.alpha
+        var ww = 0.85 + 1.05 * tq
+        root.strokeSegment(ctx, root.spill + s0.u, s0.v, root.spill + cur.u, cur.v, ww + 2.2,
+          root.qtColor(root.waterGlow, 0.12 * fa))
+        root.strokeSegment(ctx, root.spill + s0.u, s0.v, root.spill + cur.u, cur.v, ww,
+          root.qtColor(root.waterAqua, 0.68 * fa))
+        root.strokeSegment(ctx, root.spill + s0.u, s0.v - 0.25, root.spill + cur.u, cur.v - 0.25,
+          Math.max(0.35, ww * 0.38), Qt.rgba(1, 1, 1, 0.5 * fa))
+      }
+      s0 = cur
+    }
+
+    // Foam flecks racing along the crest.
+    for (var k = 0; k < 3; k++) {
+      var f = (k * 0.31 + root.waterClock * 1.15) % 1
+      if (f < 0.08 || f > 0.92) continue
+      var fi = f * N
+      var i0 = Math.floor(fi)
+      var i1 = Math.min(N, i0 + 1)
+      var mix = fi - i0
+      var fu = pts[i0].u + (pts[i1].u - pts[i0].u) * mix
+      var fv = pts[i0].v + (pts[i1].v - pts[i0].v) * mix - root.waterWidthAt(f, boost) * 0.5
+      ctx.fillStyle = Qt.rgba(1, 1, 1, 0.82 * st.alpha * Math.sin(Math.PI * f))
+      ctx.beginPath()
+      ctx.arc(root.spill + fu, fv, 0.62 + 0.22 * k, 0, Math.PI * 2)
+      ctx.fill()
     }
   }
 
-  // Now and then the bike blips the throttle and smokes the back tyre again,
-  // so it is alive while you sit on the same workspace.
-  Timer {
-    id: bikeRevTimer
-    interval: 5200
-    repeat: true
-    running: root.bikePhase === "rest" && root.bikeOn && !Style.reduceMotion
+  function paintDrop(ctx, u, v, vu, vv, r, alpha) {
+    if (alpha <= 0.01) return
+    var speed = Math.sqrt(vu * vu + vv * vv)
+    var stretch = 1 + Math.min(1.0, speed * 0.026)
+    ctx.save()
+    ctx.translate(root.spill + u, v)
+    if (speed > 0.5) ctx.rotate(Math.atan2(vv, vu))
+    ctx.fillStyle = root.qtColor(root.waterDeep, 0.55 * alpha)
+    ctx.beginPath()
+    ctx.ellipse(-(r * stretch + 0.65), -(r + 0.65), (r * stretch + 0.65) * 2, (r + 0.65) * 2)
+    ctx.fill()
+    ctx.fillStyle = root.qtColor(root.waterAqua, 0.95 * alpha)
+    ctx.beginPath()
+    ctx.ellipse(-r * stretch, -r, r * stretch * 2, r * 2)
+    ctx.fill()
+    ctx.fillStyle = Qt.rgba(1, 1, 1, 0.9 * alpha)
+    ctx.beginPath()
+    ctx.arc(-r * 0.15, -r * 0.25, Math.max(0.32, r * 0.36), 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  function paintDrops(ctx) {
+    for (var i = 0; i < root.waterDrops.length; i++) {
+      var d = root.waterDrops[i]
+      var life = root.clamp01(d.life)
+      root.paintDrop(ctx, d.u, d.v, d.vu, d.vv, d.r * (0.55 + 0.45 * life), Math.min(1, life * 1.5))
+    }
+  }
+
+  function paintPreviewWater(ctx, cross) {
+    var pose = root.previewWater
+    var count = root.ids.length
+    if (count === 0) return
+    var fromIndex = root.shownIndex >= 0 ? root.shownIndex : 0
+    var fromU = root.centerOf(fromIndex)
+    if (fromU < 0) return
+
+    var fallbackTo = fromIndex + 2 <= count - 1 ? fromIndex + 2 : Math.max(0, fromIndex - 2)
+    var toIndex = root.previewWaterTo >= 0 ? root.previewWaterTo : fallbackTo
+    toIndex = Math.max(0, Math.min(count - 1, toIndex))
+    var toU = root.centerOf(toIndex)
+    if (toU < 0) toU = fromU
+
+    if (pose === "rest" || pose === "") {
+      root.paintRing(ctx, fromU, cross, root.waterRingRX, root.waterRingRY, 0, 1, 0, 1, 0)
+      return
+    }
+    if (pose === "gather") {
+      root.paintGather(ctx, fromU, cross, 0.72, 1, 1)
+      return
+    }
+
+    var st = {
+      fromU: fromU, fromV: cross, toU: toU, toV: cross,
+      dir: toU >= fromU ? 1 : -1, dist: Math.abs(toU - fromU),
+      head: 0.72, tail: 0.05, curl: 0.9, lift: 1, wave: 1.15, alpha: 1
+    }
+    if (pose === "gatherlash") {
+      root.paintLashGather(ctx, fromU, cross, 0.16, 0.65, st.dir)
+    }
+    if (pose === "wrap" || pose === "splash") {
+      st.head = 1
+      st.tail = pose === "splash" ? 0.34 : 0.62
+      st.curl = pose === "splash" ? 0.55 : 0.22
+      st.lift = 0.9
+      st.wave = 2.1
+    }
+
+    root.paintStream(ctx, st)
+
+    if (pose === "wrap" || pose === "splash") {
+      root.paintWrapRing(ctx, toU, cross, pose === "splash" ? 0.12 : 0.66, st.dir)
+    }
+
+    // A few hand-placed droplets so still previews show the spray.
+    var p1 = root.waterPointFor(st, Math.max(0.05, st.head - 0.08), true)
+    var p2 = root.waterPointFor(st, Math.max(0.05, st.head - 0.22), true)
+    var p3 = root.waterPointFor(st, Math.max(0.05, st.head - 0.4), true)
+    root.paintDrop(ctx, p1.u - st.dir * 1.5, p1.v - 4.2, st.dir * 26, -10, 1.15, 0.92)
+    root.paintDrop(ctx, p2.u - st.dir * 1.0, p2.v + 3.2, st.dir * 18, 10, 0.95, 0.86)
+    root.paintDrop(ctx, p3.u + st.dir * 1.0, p3.v - 3.0, st.dir * 12, -6, 0.8, 0.82)
+    root.paintDrop(ctx, p1.u + st.dir * 4.5, p1.v + 2.6, st.dir * 34, 6, 0.9, 0.88)
+  }
+
+  function paintWater(ctx, cross) {
+    if (root.previewWater !== "") {
+      root.paintPreviewWater(ctx, cross)
+      return
+    }
+    if (!root.waterOn || Style.reduceMotion) return
+    var phase = root.waterPhase
+    if (phase === "off") return
+
+    if (phase === "rest") {
+      root.paintRing(ctx, root.waterMassU, root.waterMassV, root.waterRingRX, root.waterRingRY, 0, 1, 0, 1, 0)
+      return
+    }
+
+    if (phase === "gather") {
+      root.paintGather(ctx, root.waterFromU, root.waterFromV, root.waterT, 1, root.waterSpinDir)
+    } else if (phase === "lash") {
+      var ga = 1 - root.smooth(0, 0.36, root.waterT)
+      if (ga > 0.01) root.paintLashGather(ctx, root.waterFromU, root.waterFromV, root.waterT, ga, root.waterSpinDir)
+      root.paintStream(ctx, {
+        fromU: root.waterFromU, fromV: root.waterFromV, toU: root.waterToU, toV: root.waterToV,
+        dir: root.waterDir, dist: root.waterDist, head: root.waterHead, tail: root.waterTail,
+        curl: root.waterCurl, lift: root.waterLift, wave: root.waterWave, alpha: 1
+      })
+    } else if (phase === "wrap") {
+      root.paintStream(ctx, {
+        fromU: root.waterFromU, fromV: root.waterFromV, toU: root.waterToU, toV: root.waterToV,
+        dir: root.waterDir, dist: root.waterDist, head: root.waterHead, tail: root.waterTail,
+        curl: root.waterCurl, lift: root.waterLift, wave: root.waterWave, alpha: 1
+      })
+      root.paintWrapRing(ctx, root.waterToU, root.waterToV, root.waterT, root.waterSpinDir)
+    }
+    root.paintDrops(ctx)
+  }
+
+  FrameAnimation {
+    running: root.waterAnimating
     onTriggered: {
-      root.bikeRev = 1
-      root.bikeClock = 0
-      root.bikePuffClock = 0
+      root.waterTick(Math.min(0.05, frameTime))
+      canvas.requestPaint()
     }
   }
 
@@ -1279,7 +1191,7 @@ BarWidget {
 
   Canvas {
     id: canvas
-    // Room past the widget's edges for the bike.
+    // Room past the widget's edges for the water.
     readonly property real spill: root.spill
     x: -spill
     y: -spill
@@ -1328,18 +1240,15 @@ BarWidget {
       }
       ctx.globalAlpha = 1
 
-      // The bike rides on the dot you are on.
-      root.paintBike(ctx, cross)
+      // The water bends from the old dot to the one you are on.
+      root.paintWater(ctx, cross)
     }
   }
 
   Connections {
     target: root
     function onFgChanged() { canvas.requestPaint() }
-  }
-  Connections {
-    target: Color
-    function onAccentChanged() { canvas.requestPaint() }
+    function onAccentTintChanged() { canvas.requestPaint() }
   }
 
   Grid {
