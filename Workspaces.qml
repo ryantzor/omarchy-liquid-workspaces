@@ -246,7 +246,7 @@ BarWidget {
   // ------------------------------------------------------------ workspace dots
   //
   // Each workspace is a dot, coloured from the bar's text color at the first
-  // to the accent at the last. A ring of water rests around the one you are on.
+  // to the accent at the last. The one you are on is the Water Tribe emblem.
 
   // The preview harness can start before the palette has a value; fall back to
   // the stock colors so the dots and the water still draw.
@@ -409,10 +409,10 @@ BarWidget {
   // -------------------------------------------------------------- waterbending
   //
   // The workspace you are on wears the Water Tribe emblem (see
-  // paintWaterTribe), and a ribbon of water lives around it. When you switch,
-  // it coils and spirals around the old dot, lashes across the row in an
-  // arcing S-shaped whip with a curling tip and a spray of droplets, then
-  // wraps the new emblem and spins down into a calm ring.
+  // paintWaterTribe) on its own. When you switch, water swirls up around the
+  // old dot, lashes across the row in an arcing S-shaped whip with a curling
+  // tip and a spray of droplets, then bursts around the new emblem and fades
+  // away so only the emblem remains.
   //
   // It is drawn in local pixels: u runs along the row (the workspace dots) and
   // v runs across it (down the bar). A vertical bar turns the whole canvas.
@@ -424,8 +424,8 @@ BarWidget {
   readonly property color waterFoam: "#F0FDFF"
   readonly property color waterGlow: "#48C9FF"
 
-  // Resting ring around the Water Tribe emblem on the active workspace, and
-  // how far it swells while gathering.
+  // Size of the transient swirl around the emblem while water gathers and
+  // arrives, and how far it swells while gathering.
   readonly property real waterRingRX: 10.2
   readonly property real waterRingRY: 8.6
   readonly property real waterGrowRX: 1.2
@@ -520,10 +520,18 @@ BarWidget {
       canvas.requestPaint()
       return
     }
-    // The preview harness has no monitor, so show the resting ring on the
-    // first dot there instead of leaving the widget empty.
+    // The preview harness has no bar or monitor: show the resting emblem and
+    // skip the transition machinery, so a still never catches a stray switch.
+    if (root.bar === null) {
+      root.waterPhase = "rest"
+      root.waterDrops = []
+      root.waterWorkspace = root.activeWorkspaceId()
+      if (root.ids.length > 0) root.waterPlace(root.previewSourceIndex)
+      canvas.requestPaint()
+      return
+    }
+
     var index = root.shownIndex
-    if (index < 0 && root.bar === null && root.ids.length > 0) index = 0
     if (index < 0) return
     var id = root.activeWorkspaceId()
 
@@ -941,7 +949,9 @@ BarWidget {
     var rotation = spinDir * 2.4 * Math.PI * Math.pow(w, 1.6)
     var crest = 1 + 0.1 * Math.sin(Math.PI * w)
     var extra = Math.sin(Math.PI * w)
-    root.paintRing(ctx, cu, cv, rx, ry, rotation, crest, extra, alpha, spinDir * w * 5.2)
+    // There is no ring at rest, so the swirl fades in as it gathers.
+    var fade = root.smooth(0.0, 0.28, w)
+    root.paintRing(ctx, cu, cv, rx, ry, rotation, crest, extra, alpha * fade, spinDir * w * 5.2)
   }
 
   function paintLashGather(ctx, cu, cv, t, alpha, spinDir) {
@@ -955,12 +965,15 @@ BarWidget {
   function paintWrapRing(ctx, cu, cv, t, spinDir) {
     var w = root.clamp01(t)
     var e = root.easeOut(w)
-    var rx = root.waterRingRX + root.waterGrowRX * (1 - e)
-    var ry = root.waterRingRY + root.waterGrowRY * (1 - e)
+    // The arrival swirl tightens around the emblem and fades away completely,
+    // leaving just the emblem on the selected workspace.
+    var rx = root.waterRingRX + root.waterGrowRX * (1 - e) - 1.6 * root.smooth(0.35, 1.0, w)
+    var ry = root.waterRingRY + root.waterGrowRY * (1 - e) - 1.2 * root.smooth(0.35, 1.0, w)
     var rotation = spinDir * 2 * Math.PI * (1 - e)
-    var crest = 1 + 0.1 * Math.sin(Math.PI * w)
+    var crest = (1 + 0.1 * Math.sin(Math.PI * w)) * (1 - 0.35 * root.smooth(0.45, 1.0, w))
     var extra = 1 - root.smooth(0, 0.72, w)
-    root.paintRing(ctx, cu, cv, rx, ry, rotation, crest, extra, 1, spinDir * (2.5 - w * 1.2))
+    var alpha = 1 - root.smooth(0.58, 1.0, w)
+    root.paintRing(ctx, cu, cv, rx, ry, rotation, crest, extra, alpha, spinDir * (2.5 - w * 1.2))
   }
 
   function paintStream(ctx, st) {
@@ -1195,10 +1208,7 @@ BarWidget {
     var toU = root.centerOf(root.previewTargetIndex >= 0 ? root.previewTargetIndex : root.previewSourceIndex)
     if (toU < 0) toU = fromU
 
-    if (pose === "rest" || pose === "") {
-      root.paintRing(ctx, fromU, cross, root.waterRingRX, root.waterRingRY, 0, 1, 0, 1, 0)
-      return
-    }
+    if (pose === "rest" || pose === "") return
     if (pose === "gather") {
       root.paintGather(ctx, fromU, cross, 0.72, 1, 1)
       return
@@ -1245,8 +1255,10 @@ BarWidget {
     var phase = root.waterPhase
     if (phase === "off") return
 
+    // At rest the workspace shows only its Water Tribe emblem. Any droplets
+    // still fading from the arrival finish their fall here.
     if (phase === "rest") {
-      root.paintRing(ctx, root.waterMassU, root.waterMassV, root.waterRingRX, root.waterRingRY, 0, 1, 0, 1, 0)
+      root.paintDrops(ctx)
       return
     }
 
