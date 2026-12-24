@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "ryantzor.workspaces",
   "name": "Liquid Workspaces",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Ryan Tuller",
-  "description": "Workspace dots with a flowing waterbending transition: water gathers around the active dot, whips across in an arcing ribbon with spray, and swirls into a calm ring on the next dot",
+  "description": "Workspace dots where the active workspace is the Water Tribe emblem, wrapped in a flowing waterbending transition: water gathers, whips across in an arcing ribbon with spray, and swirls into a calm ring on the next workspace",
   "kinds": [
     "bar-widget"
   ],
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "Liquid Workspaces",
-    "description": "Workspace dots with a flowing waterbending transition: water gathers around the active dot, whips across in an arcing ribbon with spray, and swirls into a calm ring on the next dot",
+    "description": "Workspace dots where the active workspace is the Water Tribe emblem, wrapped in a flowing waterbending transition: water gathers, whips across in an arcing ribbon with spray, and swirls into a calm ring on the next workspace",
     "category": "Compositor",
     "allowMultiple": false
   },

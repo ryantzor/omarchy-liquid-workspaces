@@ -408,10 +408,11 @@ BarWidget {
 
   // -------------------------------------------------------------- waterbending
   //
-  // A ribbon of water lives around the dot of the workspace you are on. When
-  // you switch, it coils and spirals around the old dot, lashes across the row
-  // in an arcing S-shaped whip with a curling tip and a spray of droplets, then
-  // wraps the new dot and spins down into a calm ring.
+  // The workspace you are on wears the Water Tribe emblem (see
+  // paintWaterTribe), and a ribbon of water lives around it. When you switch,
+  // it coils and spirals around the old dot, lashes across the row in an
+  // arcing S-shaped whip with a curling tip and a spray of droplets, then
+  // wraps the new emblem and spins down into a calm ring.
   //
   // It is drawn in local pixels: u runs along the row (the workspace dots) and
   // v runs across it (down the bar). A vertical bar turns the whole canvas.
@@ -423,11 +424,12 @@ BarWidget {
   readonly property color waterFoam: "#F0FDFF"
   readonly property color waterGlow: "#48C9FF"
 
-  // Resting ring around the active dot, and how far it swells while gathering.
-  readonly property real waterRingRX: 6.4
-  readonly property real waterRingRY: 4.6
-  readonly property real waterGrowRX: 2.6
-  readonly property real waterGrowRY: 1.4
+  // Resting ring around the Water Tribe emblem on the active workspace, and
+  // how far it swells while gathering.
+  readonly property real waterRingRX: 10.2
+  readonly property real waterRingRY: 8.6
+  readonly property real waterGrowRX: 1.2
+  readonly property real waterGrowRY: 0.6
 
   // off | gather | lash | wrap | rest
   property string waterPhase: "off"
@@ -459,6 +461,15 @@ BarWidget {
   // target dot for the still (defaults to two slots away).
   property string previewWater: ""
   property int previewWaterTo: -1
+
+  readonly property int previewSourceIndex: root.shownIndex >= 0 ? root.shownIndex : 0
+  readonly property int previewTargetIndex: {
+    var count = root.ids.length
+    if (count === 0) return -1
+    if (root.previewWaterTo >= 0) return Math.max(0, Math.min(count - 1, root.previewWaterTo))
+    var source = root.previewSourceIndex
+    return source + 2 <= count - 1 ? source + 2 : Math.max(0, source - 2)
+  }
 
   readonly property bool waterAnimating: !Style.reduceMotion
     && ((root.waterPhase !== "off" && root.waterPhase !== "rest") || root.waterDrops.length > 0)
@@ -789,11 +800,14 @@ BarWidget {
     }
   }
 
+  // A curling breaker that rises off the ring's upper-left shoulder, rolls over
+  // the top and hooks back down on the right. Fits inside a 26px bar.
   function traceCrest(ctx, k) {
     ctx.beginPath()
-    ctx.moveTo(-3.6 * k, -3.7 * k)
-    ctx.bezierCurveTo(-2.8 * k, -7.6 * k, 2.6 * k, -9.4 * k, 4.9 * k, -6.3 * k)
-    ctx.bezierCurveTo(6.2 * k, -4.6 * k, 5.5 * k, -3.2 * k, 3.6 * k, -3.0 * k)
+    ctx.moveTo(-7.2 * k, -5.7 * k)
+    ctx.bezierCurveTo(-5.2 * k, -9.0 * k, -0.8 * k, -10.9 * k, 4.0 * k, -9.7 * k)
+    ctx.bezierCurveTo(7.2 * k, -8.8 * k, 9.5 * k, -6.7 * k, 8.6 * k, -4.4 * k)
+    ctx.bezierCurveTo(8.0 * k, -3.2 * k, 6.6 * k, -3.0 * k, 5.5 * k, -3.8 * k)
   }
 
   function strokeSegment(ctx, x0, y0, x1, y1, width, style) {
@@ -812,10 +826,10 @@ BarWidget {
     var x = root.spill + cu
 
     // Soft underwater glow behind the ring.
-    var haloR = rx + 5.4
+    var haloR = rx + 2.8
     var halo = ctx.createRadialGradient(x, cv, 0, x, cv, haloR)
-    halo.addColorStop(0, root.qtColor(root.waterAqua, 0.24 * alpha))
-    halo.addColorStop(0.55, root.qtColor(root.waterGlow, 0.10 * alpha))
+    halo.addColorStop(0, root.qtColor(root.waterAqua, 0.26 * alpha))
+    halo.addColorStop(0.58, root.qtColor(root.waterGlow, 0.11 * alpha))
     halo.addColorStop(1, root.qtColor(root.waterGlow, 0))
     ctx.fillStyle = halo
     ctx.beginPath()
@@ -828,35 +842,36 @@ BarWidget {
     ctx.lineCap = "round"
     ctx.lineJoin = "round"
 
-    // Extra spiral wisps while the water gathers or spins down.
+    // Extra spiral wisps while the water gathers or spins down. They stay
+    // tight to the ring so they never leave the bar on the way round.
     if (extra > 0.01) {
       ctx.strokeStyle = root.qtColor(root.waterAqua, 0.52 * extra * alpha)
-      ctx.lineWidth = 1.15
-      root.traceArc(ctx, rx + 1.9, ry + 1.45, swirlSeed + 0.35, swirlSeed + 1.95, 18)
+      ctx.lineWidth = 1.05
+      root.traceArc(ctx, rx + 1.15, ry + 0.85, swirlSeed + 0.35, swirlSeed + 1.95, 18)
       ctx.stroke()
 
       ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.56 * extra * alpha)
-      ctx.lineWidth = 0.8
-      root.traceArc(ctx, rx + 0.9, ry + 0.7, swirlSeed + 2.7, swirlSeed + 3.7, 14)
+      ctx.lineWidth = 0.75
+      root.traceArc(ctx, rx + 0.65, ry + 0.48, swirlSeed + 2.7, swirlSeed + 3.7, 14)
       ctx.stroke()
 
       ctx.strokeStyle = root.qtColor(root.waterBlue, 0.55 * extra * alpha)
-      ctx.lineWidth = 1.5
-      root.traceArc(ctx, rx + 2.4, ry + 1.8, swirlSeed + 4.1, swirlSeed + 4.85, 10)
+      ctx.lineWidth = 1.35
+      root.traceArc(ctx, rx + 1.25, ry + 0.95, swirlSeed + 4.1, swirlSeed + 4.85, 10)
       ctx.stroke()
     }
 
     // Main body of the ring, open on the left where the crest rises.
-    var a0 = -2.5
+    var a0 = -2.45
     var a1 = 2.4
     ctx.strokeStyle = root.qtColor(root.waterGlow, 0.18 * alpha)
     ctx.lineWidth = 5.2
-    root.traceArc(ctx, rx, ry, a0, a1, 26)
+    root.traceArc(ctx, rx, ry, a0, a1, 30)
     ctx.stroke()
 
     ctx.strokeStyle = root.qtColor(root.waterDeep, 0.62 * alpha)
     ctx.lineWidth = 3.1
-    root.traceArc(ctx, rx, ry, a0, a1, 26)
+    root.traceArc(ctx, rx, ry, a0, a1, 30)
     ctx.stroke()
 
     var grad = ctx.createLinearGradient(-rx, -ry, rx, ry)
@@ -865,16 +880,16 @@ BarWidget {
     grad.addColorStop(1, root.qtColor(root.waterFoam, alpha))
     ctx.strokeStyle = grad
     ctx.lineWidth = 2.0
-    root.traceArc(ctx, rx, ry, a0, a1, 26)
+    root.traceArc(ctx, rx, ry, a0, a1, 30)
     ctx.stroke()
 
     // Wet highlight along the top-right shoulder.
     ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.82 * alpha)
     ctx.lineWidth = 0.62
-    root.traceArc(ctx, rx - 0.15, ry - 0.42, -2.1, -0.15, 14)
+    root.traceArc(ctx, rx - 0.15, ry - 0.42, -2.05, -0.15, 16)
     ctx.stroke()
 
-    // Crest: a small curling wave rising off the ring's upper-left shoulder.
+    // Crest: a curling breaker rising off the ring's upper-left shoulder.
     if (crestScale > 0.01) {
       var k = crestScale
       ctx.strokeStyle = root.qtColor(root.waterDeep, 0.64 * alpha)
@@ -882,7 +897,7 @@ BarWidget {
       root.traceCrest(ctx, k)
       ctx.stroke()
 
-      var crestGrad = ctx.createLinearGradient(-4 * k, -9 * k, 6 * k, -2 * k)
+      var crestGrad = ctx.createLinearGradient(-8 * k, -11 * k, 9 * k, -3 * k)
       crestGrad.addColorStop(0, root.qtColor(root.waterBlue, 0.96 * alpha))
       crestGrad.addColorStop(0.55, root.qtColor(root.waterAqua, alpha))
       crestGrad.addColorStop(1, root.qtColor(root.waterFoam, alpha))
@@ -894,25 +909,25 @@ BarWidget {
       ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.86 * alpha)
       ctx.lineWidth = 0.56
       ctx.beginPath()
-      ctx.moveTo(-2.4 * k, -5.9 * k)
-      ctx.bezierCurveTo(-0.6 * k, -8.3 * k, 2.4 * k, -8.7 * k, 4.2 * k, -6.9 * k)
+      ctx.moveTo(-5.9 * k, -7.4 * k)
+      ctx.bezierCurveTo(-4.2 * k, -9.3 * k, -1.0 * k, -10.2 * k, 2.2 * k, -9.7 * k)
       ctx.stroke()
 
       // Curled-over tip catching the light.
       ctx.fillStyle = Qt.rgba(1, 1, 1, 0.9 * alpha)
       ctx.beginPath()
-      ctx.arc(4.95 * k, -6.1 * k, 0.72, 0, Math.PI * 2)
+      ctx.arc(8.0 * k, -4.1 * k, 0.72, 0, Math.PI * 2)
       ctx.fill()
     }
 
     // A couple of stray droplets hovering off the crest.
     ctx.fillStyle = root.qtColor(root.waterFoam, 0.85 * alpha)
     ctx.beginPath()
-    ctx.arc(7.7, -7.0, 0.85, 0, Math.PI * 2)
+    ctx.arc(11.6, -8.7, 0.88, 0, Math.PI * 2)
     ctx.fill()
     ctx.fillStyle = root.qtColor(root.waterAqua, 0.8 * alpha)
     ctx.beginPath()
-    ctx.arc(8.9, -4.9, 0.58, 0, Math.PI * 2)
+    ctx.arc(12.2, -6.2, 0.6, 0, Math.PI * 2)
     ctx.fill()
 
     ctx.restore()
@@ -1088,18 +1103,96 @@ BarWidget {
     }
   }
 
+  // ------------------------------------------------------------ water tribe mark
+  //
+  // The active workspace wears the Water Tribe emblem instead of a plain dot:
+  // a white waning crescent moon (Tui) wrapped around a blue ocean disc (La)
+  // carrying three white waves. It is drawn about 13px across, inside the ring.
+
+  function paintWaterTribe(ctx, cu, cv, alpha) {
+    if (alpha <= 0.01) return
+    var R = 6.0
+    var ir = R - 1.0
+    var ix = R - ir
+    var x = root.spill + cu
+
+    ctx.save()
+    ctx.translate(x, cv)
+
+    // Deep fringe so the badge holds its edge on any bar colour.
+    ctx.fillStyle = root.qtColor(root.waterDeep, 0.86 * alpha)
+    ctx.beginPath()
+    ctx.arc(0, 0, R + 0.65, 0, Math.PI * 2)
+    ctx.fill()
+
+    // The moon: an ice-white disc, most of which the ocean covers below.
+    var moon = ctx.createLinearGradient(-R, -R, R * 0.4, R)
+    moon.addColorStop(0, Qt.rgba(1, 1, 1, alpha))
+    moon.addColorStop(0.55, root.qtColor(root.waterFoam, alpha))
+    moon.addColorStop(1, Qt.rgba(0.72, 0.92, 1, alpha))
+    ctx.fillStyle = moon
+    ctx.beginPath()
+    ctx.arc(0, 0, R, 0, Math.PI * 2)
+    ctx.fill()
+
+    // The ocean: pushed right, leaving the waning crescent showing on the
+    // left and a hairline of moon around the top and bottom.
+    var ocean = ctx.createLinearGradient(ix - ir, -ir, ix + ir, ir)
+    ocean.addColorStop(0, root.qtColor(root.waterDeep, alpha))
+    ocean.addColorStop(0.42, root.qtColor(root.waterBlue, alpha))
+    ocean.addColorStop(1, Qt.rgba(0.35, 0.84, 1, alpha))
+    ctx.fillStyle = ocean
+    ctx.beginPath()
+    ctx.arc(ix, 0, ir, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Three rippling ocean waves, clipped to the ocean disc.
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(ix, 0, ir - 0.15, 0, Math.PI * 2)
+    ctx.clip()
+    ctx.lineCap = "round"
+    ctx.lineJoin = "round"
+    ctx.strokeStyle = root.qtColor(root.waterFoam, 0.97 * alpha)
+    ctx.lineWidth = 0.95
+    var ys = [-2.6, 0, 2.6]
+    var wl = 7.9
+    var x0 = ix - wl / 2
+    for (var row = 0; row < ys.length; row++) {
+      ctx.beginPath()
+      var steps = 20
+      for (var i = 0; i <= steps; i++) {
+        var t = i / steps
+        var wx = x0 + wl * t
+        var wy = ys[row] - 0.62 * Math.sin(t * Math.PI * 3)
+        if (i === 0) ctx.moveTo(wx, wy)
+        else ctx.lineTo(wx, wy)
+      }
+      ctx.stroke()
+    }
+    ctx.restore()
+
+    // Rim: deep outer line, then a wet sliver of light along the top-left.
+    ctx.strokeStyle = root.qtColor(root.waterDeep, 0.92 * alpha)
+    ctx.lineWidth = 1.1
+    ctx.beginPath()
+    ctx.arc(0, 0, R, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.7 * alpha)
+    ctx.lineWidth = 0.5
+    ctx.beginPath()
+    ctx.arc(0, 0, R - 0.55, -2.55, -1.15)
+    ctx.stroke()
+
+    ctx.restore()
+  }
+
   function paintPreviewWater(ctx, cross) {
     var pose = root.previewWater
-    var count = root.ids.length
-    if (count === 0) return
-    var fromIndex = root.shownIndex >= 0 ? root.shownIndex : 0
-    var fromU = root.centerOf(fromIndex)
+    if (root.ids.length === 0) return
+    var fromU = root.centerOf(root.previewSourceIndex)
     if (fromU < 0) return
-
-    var fallbackTo = fromIndex + 2 <= count - 1 ? fromIndex + 2 : Math.max(0, fromIndex - 2)
-    var toIndex = root.previewWaterTo >= 0 ? root.previewWaterTo : fallbackTo
-    toIndex = Math.max(0, Math.min(count - 1, toIndex))
-    var toU = root.centerOf(toIndex)
+    var toU = root.centerOf(root.previewTargetIndex >= 0 ? root.previewTargetIndex : root.previewSourceIndex)
     if (toU < 0) toU = fromU
 
     if (pose === "rest" || pose === "") {
@@ -1227,12 +1320,24 @@ BarWidget {
         ctx.fill()
       }
 
-      // Dots
+      // Dots, except the active workspace, which wears the Water Tribe emblem.
+      // In the preview harness (no bar) the emblem sits on the source dot for
+      // rest/gather, and on the destination dot while the whip is in flight.
+      var activeDot = root.shownIndex
+      if (root.bar === null) {
+        var arriving = root.previewWater === "lash" || root.previewWater === "wrap" || root.previewWater === "splash"
+        activeDot = arriving ? root.previewTargetIndex : root.previewSourceIndex
+      }
       for (var i = 0; i < root.ids.length; i++) {
         var c = root.centerOf(i)
         if (c < 0) continue
         var item = slots.itemAt(i)
-        ctx.globalAlpha = item && (item.occupied || i === root.shownIndex || root.attention[root.ids[i]]) ? 1 : 0.4
+        ctx.globalAlpha = item && (item.occupied || i === activeDot || root.attention[root.ids[i]]) ? 1 : 0.4
+        if (i === activeDot) {
+          ctx.globalAlpha = 1
+          root.paintWaterTribe(ctx, c, cross, 1)
+          continue
+        }
         ctx.fillStyle = root.tint(i)
         ctx.beginPath()
         ctx.ellipse(spill + c - root.dotSize / 2, cross - root.dotSize / 2, root.dotSize, root.dotSize)
