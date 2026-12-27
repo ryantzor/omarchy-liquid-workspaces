@@ -4,6 +4,7 @@
   "name": "Liquid Workspaces",
   "version": "1.3.0",
   "author": "Ryan Tuller",
+  "license": "MIT",
   "description": "Workspace dots where the active workspace is just the Water Tribe emblem, with a waterbending transition on switch: water swirls up at the old dot, whips across in an arcing ribbon with spray, and bursts around the new emblem before fading away",
   "kinds": [
     "bar-widget"
@@ -15,7 +16,8 @@
     "displayName": "Liquid Workspaces",
     "description": "Workspace dots where the active workspace is just the Water Tribe emblem, with a waterbending transition on switch: water swirls up at the old dot, whips across in an arcing ribbon with spray, and bursts around the new emblem before fading away",
     "category": "Compositor",
-    "allowMultiple": false
+    "allowMultiple": false,
+    "defaultSection": "left"
   },
   "omarchy": {
     "clonedFrom": "omarchy.workspaces"
